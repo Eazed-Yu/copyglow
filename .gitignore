@@ -1,7 +1,9 @@
-/node_modules/
-/dist/
 /artifacts/
-/src-tauri/target/
-/src-tauri/gen/
+/macos/.checks.*/
+/macos/.build/
 .DS_Store
 *.local
+/node_modules/
+/dist/
+/src-tauri/target/
+/src-tauri/gen/

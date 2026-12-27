@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CopyGlow
+Comment=Show a small check mark below the pointer when copying
+Comment[zh_CN]=复制时在鼠标下方显示小勾
+Exec=copyglow
+Icon=copyglow
+Categories=Utility;
+Terminal=false

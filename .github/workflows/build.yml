@@ -3,6 +3,7 @@ name: Build installers
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -18,70 +19,71 @@ jobs:
   build:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: windows-x64
-            runner: windows-2022
-            bundles: nsis
-
+            runner: windows-2025
+            files: CopyGlow-Setup.exe
           - platform: macos-arm64
             runner: macos-15
-            bundles: dmg
-
+            files: CopyGlow-macOS.dmg
           - platform: macos-x64
             runner: macos-15-intel
-            bundles: dmg
-
+            files: CopyGlow-macOS.dmg
           - platform: linux-x64
             runner: ubuntu-22.04
-            bundles: deb,appimage
+            files: CopyGlow-amd64.deb CopyGlow-x86_64.AppImage
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Linux build libraries
+      - uses: actions/setup-dotnet@v6
+        if: runner.os == 'Windows'
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+          ./windows/build.ps1
+
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: bash macos/build.sh
+
+      - name: Package Linux
         if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
+          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libxfixes-dev libxrandr-dev libxext-dev libcairo2-dev desktop-file-utils
+          export APPIMAGETOOL="$RUNNER_TEMP/appimagetool"
+          asset=$(gh api repos/AppImage/appimagetool/releases/tags/continuous --jq '.assets[] | select(.name == "appimagetool-x86_64.AppImage")')
+          curl -fsSL --retry 3 "$(jq -r .browser_download_url <<< "$asset")" -o "$APPIMAGETOOL"
+          echo "$(jq -r '.digest | sub("^sha256:"; "")' <<< "$asset")  $APPIMAGETOOL" | sha256sum -c -
+          chmod +x "$APPIMAGETOOL"
+          unset GH_TOKEN
+          bash linux/build.sh
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Select Rust stable
+      - name: Check packages and write SHA-256 checksums
+        shell: bash
+        working-directory: artifacts
         run: |
-          rustup update stable --no-self-update
-          rustup default stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: ${{ matrix.platform }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - run: npm run build
-
-      - name: Check formatting
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-
-      - name: Test native code
-        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
-
-      - name: Build installers
-        run: npm run tauri build -- --ci --bundles ${{ matrix.bundles }} -- --locked
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-
-      - name: Verify bundle formats and generate SHA-256 checksums
-        run: node scripts/stage-installers.js ${{ matrix.bundles }}
+          for file in ${{ matrix.files }}; do
+            test -s "$file"
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              shasum -a 256 "$file" >> SHA256SUMS
+            else
+              sha256sum "$file" >> SHA256SUMS
+            fi
+          done
 
       - uses: actions/upload-artifact@v7
         with:

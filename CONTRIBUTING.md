@@ -1,29 +1,26 @@
-# 参与 CopyGlow 开发
+# 开发 CopyGlow
 
-从 main 创建分支，使用 Node.js 22.12+、Rust stable 和 [Tauri 平台依赖](https://v2.tauri.app/start/prerequisites/)。首次运行 `npm ci`，开发时用 `npm run tauri dev`。单独启动 Vite 只能查看页面布局。
+各平台独立编译。请从仓库根目录执行对应脚本，产物写入 `artifacts/`。各端使用各自的原生剪贴板变更通知或计数器，不读取剪贴板内容。提交问题时请省略真实剪贴板数据。
 
-## 代码结构
+## Windows
 
-- `index.html`、`src/settings.js` 管理设置和监听状态。
-- `hud.html`、`src/hud.js` 管理透明浮窗。每次提示有独立编号，旧提示结束时不能关闭新提示。
-- `src-tauri/src/main.rs` 处理剪贴板事件、窗口、托盘和偏好存储。仅使用变更通知，禁止在日志、IPC 和偏好文件中写入剪贴板内容。
-- 修改依赖时一并提交对应的锁文件。修改版本时同步 package.json、Cargo.toml、tauri.conf.json 和锁文件。
+安装 .NET 10 SDK 和 Inno Setup 6。使用 PowerShell 运行 `./windows/build.ps1`。打包目标是 win-x64，安装后无需单独安装 .NET 运行时。
 
-## 提交前检查
+## macOS
+
+需要 Xcode 命令行工具。运行 `bash macos/build.sh`，脚本按当前处理器架构编译，并对应用临时签名。CI 分别使用 Intel 和 Apple Silicon 构建机。
+
+## Linux
+
+在 Ubuntu x86-64 上执行以下命令。
 
 ```sh
-npm ci
-npm run build
-cargo fmt --manifest-path src-tauri/Cargo.toml --check
-cargo test --manifest-path src-tauri/Cargo.toml --locked
+sudo apt-get install build-essential pkg-config libgtk-3-dev libayatana-appindicator3-dev libxfixes-dev libxrandr-dev libxext-dev libcairo2-dev
+bash linux/build.sh
 ```
 
-在涉及的平台运行桌面应用，记录操作系统、架构和显示缩放比例。
+默认构建 DEB。设置 `APPIMAGETOOL` 为官方 appimagetool 的绝对路径后可同时构建 AppImage。CI 会下载该工具并核对 GitHub 提供的 SHA-256。
 
-- 在编辑器复制测试文本后立即粘贴，确认焦点未变，浮窗不会拦截点击。
-- 连续复制，确认提示保持可见并在最后一次更新后消失。
-- 切换顶部和底部，在不同缩放比例的显示器上检查定位。
-- 暂停提示后复制应保持安静，手动预览仍可用。重启后验证偏好。
-- 关闭设置，从托盘重新打开，最后退出应用。启用系统减少动态效果后再次检查。
+## 提交
 
-截图和日志请使用虚构数据。
+保持反馈小巧、鼠标穿透和不抢焦点。只提交源代码、必要资源和构建脚本。拉取请求中说明影响的平台和自动构建结果。检查以编译、静态检查和产物校验为主，不运行手动端到端测试。
