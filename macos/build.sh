@@ -11,6 +11,9 @@ contents="$image/CopyGlow.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$artifacts"
 plutil -lint "$source_dir/Info.plist"
 cp "$source_dir/Info.plist" "$contents/Info.plist"
+version=$(tr -d '\r\n' < "$source_dir/../VERSION")
+plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
+plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
 cp "$source_dir/icon.icns" "$contents/Resources/icon.icns"
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O \

@@ -14,9 +14,9 @@ install -Dm644 "linux/$id.desktop" "$root/usr/share/applications/$id.desktop"
 install -Dm644 "linux/$id.appdata.xml" "$root/usr/share/metainfo/$id.appdata.xml"
 install -Dm644 LICENSE "$root/usr/share/doc/copyglow/copyright"
 mkdir "$root/DEBIAN"
-cat > "$root/DEBIAN/control" <<'EOF'
+cat > "$root/DEBIAN/control" <<EOF
 Package: copyglow
-Version: 0.1.0
+Version: $(tr -d '\r\n' < VERSION)
 Architecture: amd64
 Section: utils
 Priority: optional
