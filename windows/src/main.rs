@@ -73,14 +73,12 @@ impl App {
     }
 
     fn preview(&self) {
-        self.feedback
-            .show(self.palette.get().dark, self.prefs.get().animation);
+        self.feedback.show(self.palette.get().dark);
     }
 }
 
 fn main() {
     unsafe {
-        // An auto-reset event also catches relaunches during window creation.
         let reopen = CreateEventW(null(), 0, 0, w!("Local\\com.eazedyu.copyglow.showSettings"));
         if reopen.is_null() {
             MessageBoxW(
@@ -128,8 +126,6 @@ unsafe fn run(reopen: HANDLE) {
         tray_visible: Cell::new(false),
         taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
     };
-    // The HWND is destroyed before this stack frame returns. Nested messages share
-    // the app by reference, including while the notification menu is tracking.
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, &app as *const App as isize);
     settings::init(hwnd, prefs);
     app.update_listener(hwnd);
@@ -203,17 +199,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             settings::PREVIEW | IDOK => app.preview(),
-            id @ (settings::TOGGLE
-            | settings::SYSTEM..=settings::DARK
-            | settings::ANIM_SPRING..=settings::ANIM_DUPE) => {
+            settings::TOGGLE | settings::SYSTEM..=settings::DARK => {
                 let prefs = settings::read(hwnd);
                 app.prefs.set(prefs);
                 app.update_listener(hwnd);
                 app.save_failed.set(!app.store.save(prefs));
                 app.refresh(hwnd);
-                if (settings::ANIM_SPRING..=settings::ANIM_DUPE).contains(&id) {
-                    app.preview();
-                }
             }
             _ => {}
         },
@@ -238,7 +229,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     0
 }
 
-// Shell defines NIN_KEYSELECT as NIN_SELECT | NINF_KEY.
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {

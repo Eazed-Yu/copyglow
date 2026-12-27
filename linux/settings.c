@@ -5,7 +5,6 @@
 
 static GtkWidget *window, *toggle, *status_label, *status_dot, *status_pill_text;
 static GtkWidget *theme_buttons[3];
-static GtkWidget *anim_cards[ANIM_COUNT];
 static GtkCssProvider *styles;
 static AppIndicator *tray;
 static GSettings *desktop;
@@ -13,19 +12,6 @@ static gboolean available, loading;
 static int theme_mode;
 static Feedback prefs;
 static char *path;
-
-typedef struct {
-    const char *title;
-    const char *tag;
-    const char *desc;
-} AnimMeta;
-
-static const AnimMeta ANIM_META[ANIM_COUNT] = {
-    {"轻弹微勾", "Spring", "弹性微缩与笔触绘制"},
-    {"光环脉冲", "Pulse",  "雷达光环扩散确认"},
-    {"折纸浮现", "Lift",   "无重力上浮与淡出"},
-    {"双层叠影", "Dupe",   "双层卡片剥离叠影"}
-};
 
 static gboolean is_dark_theme(void) {
     if (theme_mode == 1) return FALSE;
@@ -48,11 +34,6 @@ static void sync_classes(void) {
         if (i == theme_mode) gtk_style_context_add_class(ctx, "active");
         else gtk_style_context_remove_class(ctx, "active");
     }
-    for (int i = 0; i < ANIM_COUNT; ++i) {
-        GtkStyleContext *ctx = gtk_widget_get_style_context(anim_cards[i]);
-        if ((AnimationStyle)i == prefs.animation) gtk_style_context_add_class(ctx, "active");
-        else gtk_style_context_remove_class(ctx, "active");
-    }
     GtkStyleContext *dot_ctx = gtk_widget_get_style_context(status_dot);
     if (available && prefs.enabled) gtk_style_context_add_class(dot_ctx, "live");
     else gtk_style_context_remove_class(dot_ctx, "live");
@@ -62,27 +43,23 @@ static void appearance(void) {
     GtkSettings *settings = gtk_settings_get_default();
     g_object_get(settings, "gtk-enable-animations", &prefs.animate, NULL);
     gboolean dark = is_dark_theme();
+    prefs.dark = dark;
     prefs.scale = gtk_widget_get_scale_factor(window);
 
-    // Aerospace Ceramic White (Light) & Linear Obsidian (Dark) HUD palette
+    // Open borderless luminous checkmark palette
     if (dark) {
-        prefs.surface = (RGB){0.094, 0.102, 0.125};
-        prefs.rim     = (RGB){0.220, 0.243, 0.290};
-        prefs.ink     = (RGB){0.220, 0.741, 0.973};
-        prefs.accent  = (RGB){0.220, 0.741, 0.973};
+        prefs.ink     = (RGB){0.200, 0.855, 0.780};
+        prefs.ink_end = (RGB){0.365, 0.765, 1.000};
+        prefs.glow    = (RGB){0.220, 0.745, 0.980};
     } else {
-        prefs.surface = (RGB){0.996, 0.998, 1.000};
-        prefs.rim     = (RGB){0.788, 0.831, 0.882};
-        prefs.ink     = (RGB){0.059, 0.090, 0.165};
-        prefs.accent  = (RGB){0.008, 0.518, 0.780};
+        prefs.ink     = (RGB){0.055, 0.700, 0.650};
+        prefs.ink_end = (RGB){0.145, 0.560, 0.960};
+        prefs.glow    = (RGB){1.000, 1.000, 1.000};
     }
 
     const char *bg          = dark ? "#0E0F12" : "#F6F8FB";
     const char *card        = dark ? "#15161B" : "#FFFFFF";
-    const char *card_hover  = dark ? "#1B1D24" : "#F8FAFC";
-    const char *card_active = dark ? "#181C26" : "#F0F7FF";
     const char *border      = dark ? "#24262E" : "#E3E8EF";
-    const char *border_hi   = dark ? "#38BDF8" : "#0284C7";
     const char *divider     = dark ? "#1E2028" : "#EDF1F6";
     const char *track       = dark ? "#101116" : "#EDF1F6";
     const char *seg_active  = dark ? "#232630" : "#FFFFFF";
@@ -105,7 +82,6 @@ static void appearance(void) {
         "#settings .status-dot { min-width: 6px; min-height: 6px; border-radius: 999px; background: %s; }"
         "#settings .status-dot.live { background: %s; }"
         "#settings .status-pill-text { font-size: 11px; color: %s; font-weight: 500; }"
-        "#settings .section-label { font-size: 11px; font-weight: 600; color: %s; letter-spacing: 0.6px; }"
         "#settings .card { background: %s; border: 1px solid %s; border-radius: 10px; }"
         "#settings .row-title { font-size: 13px; font-weight: 500; color: %s; }"
         "#settings .row-desc { font-size: 11px; color: %s; }"
@@ -124,27 +100,16 @@ static void appearance(void) {
         "  min-width: 38px; min-height: 20px; box-shadow: none; }"
         "#settings switch:checked { background: %s; }"
         "#settings switch slider { background: #FFFFFF; border-radius: 999px; min-width: 16px; min-height: 16px; margin: 1px; }"
-        "#settings .motion-card { background: %s; border: 1px solid %s; border-radius: 9px;"
-        "  padding: 10px 12px; box-shadow: none; text-shadow: none; }"
-        "#settings .motion-card:hover { background: %s; }"
-        "#settings .motion-card.active { background: %s; border-color: %s; }"
-        "#settings .motion-title { font-size: 13px; font-weight: 600; color: %s; }"
-        "#settings .motion-tag { font-size: 10px; font-weight: 600; color: %s; letter-spacing: 0.4px; }"
-        "#settings .motion-card.active .motion-tag { color: %s; }"
-        "#settings .motion-desc { font-size: 11px; color: %s; }"
         "#settings .footer-note { font-size: 11px; color: %s; }"
         "#settings .ghost-btn { background: transparent; color: %s; border: 1px solid transparent;"
         "  border-radius: 6px; padding: 3px 9px; font-size: 12px; box-shadow: none; text-shadow: none; }"
         "#settings .ghost-btn:hover { background: %s; color: %s; border-color: %s; }",
         bg, text,
         pill_bg, border, subtle, live_dot, muted,
-        muted,
         card, border, text, muted, divider,
         btn_bg, text, border, btn_hover, seg_border,
         track, border, muted, text, seg_active, text, seg_border,
         switch_off, accent,
-        card, border, card_hover, card_active, border_hi,
-        text, subtle, accent, muted,
         muted, muted, btn_hover, text, border);
     gtk_css_provider_load_from_data(styles, css, -1, NULL);
     sync_classes();
@@ -166,7 +131,6 @@ static void save_prefs(void) {
     g_autoptr(GKeyFile) file = g_key_file_new();
     g_key_file_set_boolean(file, "feedback", "paused", !prefs.enabled);
     g_key_file_set_integer(file, "feedback", "theme", theme_mode);
-    g_key_file_set_integer(file, "feedback", "animation", (int)prefs.animation);
     g_autofree char *dir = g_path_get_dirname(path);
     if (g_mkdir_with_parents(dir, 0700) || !g_key_file_save_to_file(file, path, NULL))
         gtk_label_set_text(GTK_LABEL(status_label), "无法保存设置");
@@ -178,13 +142,6 @@ static void on_theme_clicked(GtkButton *btn, gpointer data) {
     if (next == theme_mode) return;
     theme_mode = next;
     save_prefs();
-}
-
-static void on_anim_clicked(GtkButton *btn, gpointer data) {
-    (void)btn;
-    prefs.animation = (AnimationStyle)GPOINTER_TO_INT(data);
-    save_prefs();
-    if (available) feedback_preview();
 }
 
 static gboolean on_key_press(GtkWidget *w, GdkEventKey *ev, gpointer data) {
@@ -215,7 +172,7 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_window_set_title(GTK_WINDOW(window), "CopyGlow");
     gtk_window_set_icon_name(GTK_WINDOW(window), "copyglow");
     gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(window), 420, -1);
+    gtk_window_set_default_size(GTK_WINDOW(window), 412, -1);
     g_signal_connect(window, "delete-event", G_CALLBACK(gtk_widget_hide_on_delete), NULL);
     g_signal_connect(window, "key-press-event", G_CALLBACK(on_key_press), NULL);
 
@@ -258,7 +215,7 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_container_set_border_width(GTK_CONTAINER(row1), 13);
     GtkWidget *r1_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_pack_start(GTK_BOX(r1_text), make_label("启用复制提示", "row-title"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(r1_text), make_label("复制时在光标旁显示轻量化动效", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r1_text), make_label("复制时在光标旁弹出轻盈弹性小勾", "row-desc"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row1), r1_text, TRUE, TRUE, 0);
     toggle = gtk_switch_new();
     gtk_widget_set_valign(toggle, GTK_ALIGN_CENTER);
@@ -275,7 +232,7 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_container_set_border_width(GTK_CONTAINER(row2), 13);
     GtkWidget *r2_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_pack_start(GTK_BOX(r2_text), make_label("外观主题", "row-title"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(r2_text), make_label("设置面板与提示徽章配色", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r2_text), make_label("设置面板与提示配色", "row-desc"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row2), r2_text, TRUE, TRUE, 0);
 
     GtkWidget *seg_track = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
@@ -290,32 +247,6 @@ static void activate(GtkApplication *app, gpointer data) {
     }
     gtk_box_pack_end(GTK_BOX(row2), seg_track, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(card), row2, FALSE, FALSE, 0);
-
-    // Motion Section
-    gtk_box_pack_start(GTK_BOX(root), make_label("动效样式  ·  点击即时预览", "section-label"), FALSE, FALSE, 0);
-
-    GtkWidget *grid = gtk_grid_new();
-    gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
-    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
-    gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
-    gtk_box_pack_start(GTK_BOX(root), grid, FALSE, FALSE, 0);
-
-    for (int i = 0; i < ANIM_COUNT; ++i) {
-        GtkWidget *btn = gtk_button_new();
-        gtk_style_context_add_class(gtk_widget_get_style_context(btn), "motion-card");
-        GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-        GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-        gtk_box_pack_start(GTK_BOX(top), make_label(ANIM_META[i].title, "motion-title"), TRUE, TRUE, 0);
-        GtkWidget *tag = make_label(ANIM_META[i].tag, "motion-tag");
-        gtk_widget_set_halign(tag, GTK_ALIGN_END);
-        gtk_box_pack_end(GTK_BOX(top), tag, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(vbox), top, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(vbox), make_label(ANIM_META[i].desc, "motion-desc"), FALSE, FALSE, 0);
-        gtk_container_add(GTK_CONTAINER(btn), vbox);
-        g_signal_connect(btn, "clicked", G_CALLBACK(on_anim_clicked), GINT_TO_POINTER(i));
-        gtk_grid_attach(GTK_GRID(grid), btn, i % 2, i / 2, 1, 1);
-        anim_cards[i] = btn;
-    }
 
     // Footer
     GtkWidget *footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -336,8 +267,6 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_switch_set_active(GTK_SWITCH(toggle), !g_key_file_get_boolean(file, "feedback", "paused", NULL));
     int mode = g_key_file_get_integer(file, "feedback", "theme", NULL);
     theme_mode = (mode >= 0 && mode <= 2) ? mode : 0;
-    int anim = g_key_file_get_integer(file, "feedback", "animation", NULL);
-    prefs.animation = (anim >= 0 && anim < ANIM_COUNT) ? (AnimationStyle)anim : ANIM_SPRING;
     loading = FALSE;
 
     styles = gtk_css_provider_new();

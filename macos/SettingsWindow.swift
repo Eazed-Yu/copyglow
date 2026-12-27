@@ -5,44 +5,9 @@ enum Preferences {
   private static let defaults = UserDefaults.standard
   private static let enabledKey = "enabled"
   private static let appearanceKey = "appearance"
-  private static let animationKey = "animation"
 
   enum Theme: Int {
     case system, light, dark
-  }
-
-  enum AnimationStyle: Int, CaseIterable {
-    case spring = 0
-    case pulse = 1
-    case lift = 2
-    case dupe = 3
-
-    var title: String {
-      switch self {
-      case .spring: return "轻弹微勾"
-      case .pulse:  return "光环脉冲"
-      case .lift:   return "折纸浮现"
-      case .dupe:   return "双层叠影"
-      }
-    }
-
-    var tag: String {
-      switch self {
-      case .spring: return "Spring"
-      case .pulse:  return "Pulse"
-      case .lift:   return "Lift"
-      case .dupe:   return "Dupe"
-      }
-    }
-
-    var subtitle: String {
-      switch self {
-      case .spring: return "弹性微缩与笔触绘制"
-      case .pulse:  return "雷达光环扩散确认"
-      case .lift:   return "无重力上浮与淡出"
-      case .dupe:   return "双层卡片剥离叠影"
-      }
-    }
   }
 
   static var enabled: Bool {
@@ -58,11 +23,6 @@ enum Preferences {
     }
   }
 
-  static var animation: AnimationStyle {
-    get { AnimationStyle(rawValue: defaults.integer(forKey: animationKey)) ?? .spring }
-    set { defaults.set(newValue.rawValue, forKey: animationKey) }
-  }
-
   static func applyAppearance() {
     switch theme {
     case .system: NSApp.appearance = nil
@@ -73,17 +33,12 @@ enum Preferences {
 }
 
 private struct LinearPalette {
-  let dark: Bool
   let bg: NSColor
   let card: NSColor
-  let cardHover: NSColor
-  let cardActive: NSColor
   let border: NSColor
   let divider: NSColor
-  let text: NSColor
   let muted: NSColor
   let subtle: NSColor
-  let accent: NSColor
   let live: NSColor
   let pillBg: NSColor
 
@@ -96,17 +51,15 @@ private struct LinearPalette {
     }
     if dark {
       return LinearPalette(
-        dark: true, bg: hex(0x0e0f12), card: hex(0x15161b), cardHover: hex(0x1b1d24),
-        cardActive: hex(0x181c26), border: hex(0x24262e), divider: hex(0x1e2028),
-        text: hex(0xf3f4f6), muted: hex(0x8a8f98), subtle: hex(0x5c616b),
-        accent: hex(0x38bdf8), live: hex(0x34d399), pillBg: hex(0x161922)
+        bg: hex(0x0e0f12), card: hex(0x15161b), border: hex(0x24262e),
+        divider: hex(0x1e2028), muted: hex(0x8a8f98), subtle: hex(0x5c616b),
+        live: hex(0x34d399), pillBg: hex(0x161922)
       )
     } else {
       return LinearPalette(
-        dark: false, bg: hex(0xf6f8fb), card: hex(0xffffff), cardHover: hex(0xf8fafc),
-        cardActive: hex(0xf0f7ff), border: hex(0xe3e8ef), divider: hex(0xedf1f6),
-        text: hex(0x0f172a), muted: hex(0x64748b), subtle: hex(0x94a3b8),
-        accent: hex(0x0284c7), live: hex(0x10b981), pillBg: hex(0xedf2f7)
+        bg: hex(0xf6f8fb), card: hex(0xffffff), border: hex(0xe3e8ef),
+        divider: hex(0xedf1f6), muted: hex(0x64748b), subtle: hex(0x94a3b8),
+        live: hex(0x10b981), pillBg: hex(0xedf2f7)
       )
     }
   }
@@ -114,8 +67,7 @@ private struct LinearPalette {
 
 private final class LinearBackgroundView: NSView {
   override func draw(_ dirtyRect: NSRect) {
-    let p = LinearPalette.forAppearance(effectiveAppearance)
-    p.bg.setFill()
+    LinearPalette.forAppearance(effectiveAppearance).bg.setFill()
     dirtyRect.fill()
   }
 }
@@ -185,100 +137,10 @@ private final class LinearStatusPill: NSView {
   }
 }
 
-private final class MotionOptionCard: NSControl {
-  let style: Preferences.AnimationStyle
-  private let titleField = NSTextField(labelWithString: "")
-  private let tagField = NSTextField(labelWithString: "")
-  private let descField = NSTextField(labelWithString: "")
-  private var hovered = false
-  private var trackingAreaRef: NSTrackingArea?
-
-  var isSelectedOption: Bool = false { didSet { needsDisplay = true } }
-
-  init(style: Preferences.AnimationStyle, target: AnyObject?, action: Selector?) {
-    self.style = style
-    super.init(frame: .zero)
-    self.target = target
-    self.action = action
-
-    titleField.stringValue = style.title
-    titleField.font = .systemFont(ofSize: 13, weight: .semibold)
-    tagField.stringValue = style.tag
-    tagField.font = .systemFont(ofSize: 10, weight: .semibold)
-    tagField.alignment = .right
-    descField.stringValue = style.subtitle
-    descField.font = .systemFont(ofSize: 11, weight: .regular)
-
-    for v in [titleField, tagField, descField] {
-      v.translatesAutoresizingMaskIntoConstraints = false
-      v.isSelectable = false
-      addSubview(v)
-    }
-
-    NSLayoutConstraint.activate([
-      heightAnchor.constraint(equalToConstant: 62),
-      titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-      titleField.topAnchor.constraint(equalTo: topAnchor, constant: 11),
-      tagField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-      tagField.centerYAnchor.constraint(equalTo: titleField.centerYAnchor),
-      descField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-      descField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-      descField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11)
-    ])
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { return nil }
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let old = trackingAreaRef { removeTrackingArea(old) }
-    let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow],
-                              owner: self, userInfo: nil)
-    addTrackingArea(area)
-    trackingAreaRef = area
-  }
-
-  override func mouseEntered(with event: NSEvent) {
-    hovered = true
-    needsDisplay = true
-  }
-
-  override func mouseExited(with event: NSEvent) {
-    hovered = false
-    needsDisplay = true
-  }
-
-  override func mouseUp(with event: NSEvent) {
-    let pt = convert(event.locationInWindow, from: nil)
-    if bounds.contains(pt), let action = action {
-      sendAction(action, to: target)
-    }
-  }
-
-  override func draw(_ dirtyRect: NSRect) {
-    let p = LinearPalette.forAppearance(effectiveAppearance)
-    let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-    let path = NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9)
-    let bg = isSelectedOption ? p.cardActive : (hovered ? p.cardHover : p.card)
-    let bd = isSelectedOption ? p.accent : p.border
-    bg.setFill()
-    path.fill()
-    bd.setStroke()
-    path.lineWidth = 1
-    path.stroke()
-
-    titleField.textColor = p.text
-    tagField.textColor = isSelectedOption ? p.accent : p.subtle
-    descField.textColor = p.muted
-  }
-}
-
 final class SettingsWindow: NSWindow {
   private let onEnabledChange: () -> Void
   private let preview: () -> Void
   private let statusPill = LinearStatusPill()
-  private var motionCards: [MotionOptionCard] = []
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { return nil }
@@ -286,7 +148,7 @@ final class SettingsWindow: NSWindow {
   init(onEnabledChange: @escaping () -> Void, preview: @escaping () -> Void) {
     self.onEnabledChange = onEnabledChange
     self.preview = preview
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 392),
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 236),
                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                backing: .buffered, defer: false)
     title = "CopyGlow 设置"
@@ -299,7 +161,6 @@ final class SettingsWindow: NSWindow {
     let root = LinearBackgroundView()
     contentView = root
 
-    // Header
     statusPill.isLive = Preferences.enabled
     let header = NSStackView(views: [
       label("CopyGlow", size: 16, weight: .bold),
@@ -310,7 +171,6 @@ final class SettingsWindow: NSWindow {
     header.spacing = 8
     header.alignment = .centerY
 
-    // General Card
     let toggle = NSSwitch()
     toggle.state = Preferences.enabled ? .on : .off
     toggle.setAccessibilityLabel("启用复制提示")
@@ -319,7 +179,7 @@ final class SettingsWindow: NSWindow {
 
     let enabledText = NSStackView(views: [
       label("启用复制提示", size: 13, weight: .medium),
-      label("复制时在光标旁显示轻量化动效", size: 11, color: .secondaryLabelColor)
+      label("复制时在光标旁弹出轻盈弹性小勾", size: 11, color: .secondaryLabelColor)
     ])
     enabledText.orientation = .vertical
     enabledText.alignment = .leading
@@ -329,7 +189,7 @@ final class SettingsWindow: NSWindow {
 
     let themeText = NSStackView(views: [
       label("外观主题", size: 13, weight: .medium),
-      label("设置面板与提示徽章配色", size: 11, color: .secondaryLabelColor)
+      label("设置面板与提示配色", size: 11, color: .secondaryLabelColor)
     ])
     themeText.orientation = .vertical
     themeText.alignment = .leading
@@ -352,27 +212,6 @@ final class SettingsWindow: NSWindow {
       ])
     }
 
-    // Motion Section
-    let motionHeader = label("动效样式  ·  点击即时预览", size: 11, weight: .semibold,
-                             color: .secondaryLabelColor)
-    let cards = Preferences.AnimationStyle.allCases.map { style -> MotionOptionCard in
-      let cardView = MotionOptionCard(style: style, target: self, action: #selector(selectMotion(_:)))
-      cardView.isSelectedOption = (style == Preferences.animation)
-      return cardView
-    }
-    motionCards = cards
-
-    let topRow = NSStackView(views: [cards[0], cards[1]])
-    topRow.distribution = .fillEqually
-    topRow.spacing = 8
-    let bottomRow = NSStackView(views: [cards[2], cards[3]])
-    bottomRow.distribution = .fillEqually
-    bottomRow.spacing = 8
-    let motionGrid = NSStackView(views: [topRow, bottomRow])
-    motionGrid.orientation = .vertical
-    motionGrid.spacing = 8
-
-    // Footer Privacy Note
     let privacy = NSStackView(views: [
       symbol("lock", size: 10, color: .secondaryLabelColor),
       label("仅监听剪贴板变化，不读取或保存内容。", size: 11, color: .secondaryLabelColor)
@@ -380,7 +219,7 @@ final class SettingsWindow: NSWindow {
     privacy.spacing = 5
     privacy.alignment = .centerY
 
-    for view in [header, card, motionHeader, motionGrid, privacy] {
+    for view in [header, card, privacy] {
       view.translatesAutoresizingMaskIntoConstraints = false
       root.addSubview(view)
     }
@@ -397,14 +236,7 @@ final class SettingsWindow: NSWindow {
       enabledRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: -29),
       themeRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: 29),
 
-      motionHeader.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 16),
-      motionHeader.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 2),
-
-      motionGrid.topAnchor.constraint(equalTo: motionHeader.bottomAnchor, constant: 8),
-      motionGrid.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-      motionGrid.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-
-      privacy.topAnchor.constraint(equalTo: motionGrid.bottomAnchor, constant: 14),
+      privacy.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 12),
       privacy.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 2)
     ])
   }
@@ -430,7 +262,7 @@ final class SettingsWindow: NSWindow {
     button.bezelStyle = .rounded
     button.keyEquivalent = "\r"
     button.keyEquivalentModifierMask = .command
-    button.toolTip = "预览当前动效 (⌘↩)"
+    button.toolTip = "预览提示 (⌘↩)"
     return button
   }
 
@@ -446,13 +278,5 @@ final class SettingsWindow: NSWindow {
 
   @objc private func changeTheme(_ sender: NSSegmentedControl) {
     Preferences.theme = Preferences.Theme(rawValue: sender.selectedSegment) ?? .system
-  }
-
-  @objc private func selectMotion(_ sender: MotionOptionCard) {
-    Preferences.animation = sender.style
-    for card in motionCards {
-      card.isSelectedOption = (card.style == sender.style)
-    }
-    preview()
   }
 }

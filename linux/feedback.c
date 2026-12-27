@@ -8,7 +8,7 @@
 #include <glib-unix.h>
 #include <math.h>
 
-enum { canvas = 28, duration_ms = 580, fade_ms = 130 };
+enum { canvas = 32, duration_ms = 700, exit_start_ms = 540, exit_ms = 160 };
 
 static Display *display;
 static Visual *visual;
@@ -28,66 +28,34 @@ static double clamp01(double v) {
     return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
 }
 
-static double ease_out_cubic(double t) {
+// Analytical second-order damped harmonic oscillator (mass = 1):
+// x'' + damping * x' + stiffness * (x - target) = 0, x(0) = from, x'(0) = v0
+static double spring_eval(double t, double from, double target, double v0,
+                          double stiffness, double damping) {
+    if (t <= 0.0) return from;
+    double x0 = from - target;
+    double w0 = sqrt(stiffness);
+    double zeta = damping / (2.0 * w0);
+    if (zeta < 1.0) {
+        double wd = w0 * sqrt(1.0 - zeta * zeta);
+        double decay = exp(-zeta * w0 * t);
+        double b = (v0 + zeta * w0 * x0) / wd;
+        return target + decay * (x0 * cos(wd * t) + b * sin(wd * t));
+    }
+    double decay = exp(-w0 * t);
+    return target + decay * (x0 + (v0 + w0 * x0) * t);
+}
+
+static double ease_out_quart(double t) {
     t = clamp01(t);
     double inv = 1.0 - t;
-    return 1.0 - inv * inv * inv;
+    return 1.0 - inv * inv * inv * inv;
 }
 
-static double ease_in_cubic(double t) {
-    t = clamp01(t);
-    return t * t * t;
-}
-
-static double ease_out_expo(double t) {
-    t = clamp01(t);
-    return t >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * t);
-}
-
-static double ease_spring(double t) {
-    t = clamp01(t);
-    if (t >= 1.0) return 1.0;
-    return 1.0 - exp(-7.2 * t) * cos(11.2 * t);
-}
-
-static void set_rgb(cairo_t *cr, RGB c, double a) {
-    cairo_set_source_rgba(cr, c.r, c.g, c.b, a);
-}
-
-static void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r) {
-    cairo_new_sub_path(cr);
-    cairo_arc(cr, x + w - r, y + r, r, -G_PI_2, 0);
-    cairo_arc(cr, x + w - r, y + h - r, r, 0, G_PI_2);
-    cairo_arc(cr, x + r, y + h - r, r, G_PI_2, G_PI);
-    cairo_arc(cr, x + r, y + r, r, G_PI, 3 * G_PI_2);
-    cairo_close_path(cr);
-}
-
-static void draw_checkmark(cairo_t *cr, double cx, double cy, double s, double progress, double alpha) {
-    if (progress <= 0.0 || alpha <= 0.0) return;
-    set_rgb(cr, prefs->ink, alpha);
-    cairo_set_line_width(cr, 1.7 * s);
-    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    // Two 45-degree legs: (-3.2, 0.1) -> (-1.0, 2.3) -> (3.3, -2.0)
-    double total = 6.5 * G_SQRT2 * s;
-    double dash[] = {total * clamp01(progress), total + 4.0};
-    cairo_set_dash(cr, dash, 2, 0);
-    cairo_move_to(cr, cx - 3.2 * s, cy + 0.1 * s);
-    cairo_line_to(cr, cx - 1.0 * s, cy + 2.3 * s);
-    cairo_line_to(cr, cx + 3.3 * s, cy - 2.0 * s);
-    cairo_stroke(cr);
-    cairo_set_dash(cr, NULL, 0, 0);
-}
-
-static void draw_circle_badge(cairo_t *cr, double cx, double cy, double r, double stroke_p) {
-    set_rgb(cr, prefs->rim, 1.0);
-    cairo_arc(cr, cx, cy, r, 0, 2 * G_PI);
-    cairo_fill(cr);
-    set_rgb(cr, prefs->surface, 1.0);
-    cairo_arc(cr, cx, cy, r - 0.95, 0, 2 * G_PI);
-    cairo_fill(cr);
-    draw_checkmark(cr, cx, cy, r / 7.2, stroke_p, 1.0);
+static void stroke_check_path(cairo_t *cr) {
+    cairo_move_to(cr, -5.2, 0.4);
+    cairo_line_to(cr, -1.5, 4.1);
+    cairo_line_to(cr,  5.6, -3.5);
 }
 
 static void draw_frame(double ms) {
@@ -101,104 +69,104 @@ static void draw_frame(double ms) {
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
         cairo_push_group(cr);
     } else {
-        set_rgb(cr, prefs->rim, 1.0);
+        cairo_set_source_rgb(cr, prefs->ink.r, prefs->ink.g, prefs->ink.b);
         cairo_paint(cr);
     }
 
     double cx = canvas / 2.0;
     double cy = canvas / 2.0;
-    gboolean anim = prefs->animate;
-    double fade = anim ? clamp01((ms - (duration_ms - fade_ms)) / fade_ms) : 0.0;
-    double group_alpha = 1.0 - fade;
-    AnimationStyle style = prefs->animation;
-    if (style < ANIM_SPRING || style >= ANIM_COUNT) style = ANIM_SPRING;
+    double sx = 1.0, sy = 1.0, angle = 0.0, dy = 0.0;
+    double stroke_p = 1.0, alpha = 1.0;
 
-    if (!anim) {
-        if (style == ANIM_DUPE) {
-            rounded_rect(cr, cx - 7.5, cy - 7.5, 11.0, 11.0, 3.0);
-            set_rgb(cr, prefs->rim, 0.7);
-            cairo_fill(cr);
-            rounded_rect(cr, cx - 3.5, cy - 3.5, 11.0, 11.0, 3.0);
-            set_rgb(cr, prefs->rim, 1.0);
-            cairo_fill(cr);
-            rounded_rect(cr, cx - 2.6, cy - 2.6, 9.2, 9.2, 2.3);
-            set_rgb(cr, prefs->surface, 1.0);
-            cairo_fill(cr);
-            draw_checkmark(cr, cx + 2.0, cy + 2.0, 0.85, 1.0, 1.0);
+    if (prefs->animate) {
+        double t = ms / 1000.0;
+        double base_scale, stretch;
+        if (arriving) {
+            base_scale = spring_eval(t, 0.22, 1.0, 16.5, 460.0, 15.2);
+            stretch    = spring_eval(t, 0.0,  0.0,  6.8, 390.0, 13.0);
+            angle      = spring_eval(t, -0.36, 0.0, 8.5, 350.0, 13.5);
+            dy         = spring_eval(t, 7.0,   0.0, -38.0, 380.0, 16.5);
+            stroke_p   = ease_out_quart(ms / 115.0);
+            alpha      = clamp01(ms / 45.0);
         } else {
-            draw_circle_badge(cr, cx, cy, 7.2, 1.0);
+            // Re-copy micro-bounce impulse
+            base_scale = spring_eval(t, 0.84, 1.0, 11.0, 440.0, 15.0);
+            stretch    = spring_eval(t, 0.0,  0.0,  4.8, 380.0, 13.5);
+            angle      = spring_eval(t, -0.14, 0.0, 4.5, 340.0, 14.0);
+            dy         = spring_eval(t, 1.8,   0.0, -16.0, 360.0, 16.0);
         }
-    } else if (style == ANIM_SPRING) {
-        double t_in = arriving ? clamp01(ms / 220.0) : 1.0;
-        double t_chk = arriving ? ease_out_cubic((ms - 25.0) / 165.0) : 1.0;
-        double zoom = (0.72 + 0.28 * ease_spring(t_in)) * (1.0 - 0.10 * ease_in_cubic(fade));
-        double dy = -3.0 * ease_in_cubic(fade);
-        cairo_save(cr);
-        cairo_translate(cr, cx, cy + dy);
-        cairo_scale(cr, zoom, zoom);
-        draw_circle_badge(cr, 0, 0, 7.2, t_chk);
-        cairo_restore(cr);
-    } else if (style == ANIM_PULSE) {
-        double t_ring = clamp01(ms / 360.0);
-        double ring_r = 6.5 + 6.5 * ease_out_expo(t_ring);
-        double ring_alpha = 0.65 * (1.0 - ease_out_cubic(t_ring));
-        if (ring_alpha > 0.01 && transparent) {
-            set_rgb(cr, prefs->accent, ring_alpha);
-            cairo_set_line_width(cr, 1.5 - 0.9 * t_ring);
-            cairo_arc(cr, cx, cy, ring_r, 0, 2 * G_PI);
+
+        double s_clamp = CLAMP(stretch, -0.35, 0.45);
+        sx = MAX(0.05, base_scale / (1.0 + s_clamp * 0.85));
+        sy = MAX(0.05, base_scale * (1.0 + s_clamp));
+
+        // Juicy anticipation swell -> snappy dissolve exit
+        if (ms > exit_start_ms) {
+            double u = clamp01((ms - exit_start_ms) / (double)exit_ms);
+            double exit_scale;
+            if (u < 0.32) {
+                double p = u / 0.32;
+                exit_scale = 1.0 + 0.085 * sin(p * G_PI * 0.5);
+            } else {
+                double p = (u - 0.32) / 0.68;
+                exit_scale = 1.085 - 0.58 * (p * p * p);
+            }
+            sx *= exit_scale;
+            sy *= exit_scale;
+            dy -= 4.5 * (u * u);
+            alpha *= 1.0 - pow(u, 1.55);
+        }
+    }
+
+    cairo_save(cr);
+    cairo_translate(cr, cx, cy + dy);
+    cairo_rotate(cr, angle);
+    cairo_scale(cr, sx, sy);
+
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+
+    // Total path length: sqrt(3.7^2 + 3.7^2) + sqrt(7.1^2 + 7.6^2) ≈ 5.23 + 10.40 = 15.63
+    double total_len = 15.65;
+    double dash[] = {total_len * clamp01(stroke_p), total_len + 8.0};
+    cairo_set_dash(cr, dash, 2, 0);
+
+    if (transparent) {
+        // Soft diffused aura (no border / no closed container, ensures crisp legibility everywhere)
+        for (int i = 3; i >= 1; --i) {
+            cairo_set_line_width(cr, 2.8 + i * 1.9);
+            cairo_set_source_rgba(cr, prefs->glow.r, prefs->glow.g, prefs->glow.b,
+                                  prefs->dark ? 0.11 : 0.22);
+            stroke_check_path(cr);
             cairo_stroke(cr);
         }
-        double t_in = arriving ? ease_out_expo(ms / 160.0) : 1.0;
-        double t_chk = arriving ? ease_out_cubic((ms - 20.0) / 145.0) : 1.0;
-        double zoom = 0.86 + 0.14 * t_in;
-        cairo_save(cr);
-        cairo_translate(cr, cx, cy);
-        cairo_scale(cr, zoom, zoom);
-        draw_circle_badge(cr, 0, 0, 7.2, t_chk);
-        cairo_restore(cr);
-    } else if (style == ANIM_LIFT) {
-        double t_in = arriving ? ease_out_expo(ms / 220.0) : 1.0;
-        double t_chk = arriving ? ease_out_cubic((ms - 25.0) / 175.0) : 1.0;
-        double dy = arriving ? 6.5 * (1.0 - t_in) : 0.0;
-        dy -= 4.5 * ease_in_cubic(fade);
-        double in_alpha = arriving ? clamp01(ms / 100.0) : 1.0;
-        group_alpha *= in_alpha;
-        cairo_save(cr);
-        cairo_translate(cr, cx, cy + dy);
-        draw_circle_badge(cr, 0, 0, 7.2, t_chk);
-        cairo_restore(cr);
-    } else { // ANIM_DUPE
-        double t_in = arriving ? ease_spring(ms / 240.0) : 1.0;
-        double t_chk = arriving ? ease_out_cubic((ms - 40.0) / 165.0) : 1.0;
-        double sep = t_in * (1.0 - 0.25 * ease_in_cubic(fade));
-        double back_off = -2.4 * sep;
-        double front_off = 2.2 * sep;
-        double plate = 11.4;
-        double half = plate / 2.0;
-
-        // Rear ghost plate
-        rounded_rect(cr, cx + back_off - half, cy + back_off - half, plate, plate, 3.1);
-        set_rgb(cr, prefs->rim, 0.55);
-        cairo_fill(cr);
-        rounded_rect(cr, cx + back_off - half + 0.85, cy + back_off - half + 0.85,
-                     plate - 1.7, plate - 1.7, 2.3);
-        set_rgb(cr, prefs->surface, 0.65);
-        cairo_fill(cr);
-
-        // Front elevated ceramic plate
-        rounded_rect(cr, cx + front_off - half, cy + front_off - half, plate, plate, 3.1);
-        set_rgb(cr, prefs->rim, 1.0);
-        cairo_fill(cr);
-        rounded_rect(cr, cx + front_off - half + 0.9, cy + front_off - half + 0.9,
-                     plate - 1.8, plate - 1.8, 2.3);
-        set_rgb(cr, prefs->surface, 1.0);
-        cairo_fill(cr);
-        draw_checkmark(cr, cx + front_off, cy + front_off, 0.84, t_chk, 1.0);
     }
+
+    // Open luminous checkmark stroke (aqua-mint -> aero-sky gradient)
+    cairo_pattern_t *grad = cairo_pattern_create_linear(-5.2, 4.1, 5.6, -3.5);
+    cairo_pattern_add_color_stop_rgb(grad, 0.0, prefs->ink.r, prefs->ink.g, prefs->ink.b);
+    cairo_pattern_add_color_stop_rgb(grad, 1.0, prefs->ink_end.r, prefs->ink_end.g, prefs->ink_end.b);
+    cairo_set_source(cr, grad);
+    cairo_set_line_width(cr, 2.55);
+    stroke_check_path(cr);
+    cairo_stroke(cr);
+    cairo_pattern_destroy(grad);
+
+    // Subtle specular porcelain-white ridge for airy glass feel
+    if (transparent) {
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, prefs->dark ? 0.48 : 0.36);
+        cairo_set_line_width(cr, 0.85);
+        cairo_translate(cr, -0.15, -0.35);
+        stroke_check_path(cr);
+        cairo_stroke(cr);
+    }
+
+    cairo_set_dash(cr, NULL, 0, 0);
+    cairo_restore(cr);
 
     if (transparent) {
         cairo_pop_group_to_source(cr);
-        cairo_paint_with_alpha(cr, clamp01(group_alpha));
+        cairo_paint_with_alpha(cr, clamp01(alpha));
     }
     cairo_destroy(cr);
     cairo_surface_flush(surface);
@@ -219,17 +187,15 @@ static gboolean follow_cursor(void) {
         }
     }
     int size = canvas * scale;
-    int px = x + 6 * scale, py = y + 10 * scale;
-    if (px + size > left + width) px = x - size - 6 * scale;
-    if (py + size > top + height) py = y - size - 10 * scale;
+    int px = x + 4 * scale, py = y + 8 * scale;
+    if (px + size > left + width) px = x - size - 4 * scale;
+    if (py + size > top + height) py = y - size - 8 * scale;
     XMoveWindow(display, hud, CLAMP(px, left, left + width - size), CLAMP(py, top, top + height - size));
     return TRUE;
 }
 
 static gboolean paint(gpointer unused) {
     (void)unused;
-    // XQueryPointer may pull selection notifications into Xlib's private queue,
-    // leaving no readable bytes for the GLib fd watch during a burst of copies.
     gboolean located = follow_cursor();
     XEvent event;
     while (XCheckTypedEvent(display, change_event, &event)) {
@@ -262,14 +228,19 @@ static void resize_hud(int size) {
     if (transparent) {
         XShapeCombineMask(display, hud, ShapeBounding, 0, 0, None, ShapeSet);
     } else {
-        // Without a compositor X11 needs an explicit circular window shape for the core badge.
+        // Fallback open checkmark mask when no X11 compositor is running
         Pixmap mask = XCreatePixmap(display, root, size, size, 1);
         GC gc = XCreateGC(display, mask, 0, NULL);
         XSetForeground(display, gc, 0);
         XFillRectangle(display, mask, gc, 0, 0, size, size);
         XSetForeground(display, gc, 1);
-        int pad = 7 * scale;
-        XFillArc(display, mask, gc, pad, pad, size - 2 * pad, size - 2 * pad, 0, 360 * 64);
+        XSetLineAttributes(display, gc, 3 * scale, LineSolid, CapRound, JoinRound);
+        XPoint pts[3] = {
+            {(short)(11 * scale), (short)(16 * scale)},
+            {(short)(15 * scale), (short)(20 * scale)},
+            {(short)(22 * scale), (short)(12 * scale)}
+        };
+        XDrawLines(display, mask, gc, pts, 3, CoordModeOrigin);
         XShapeCombineMask(display, hud, ShapeBounding, 0, 0, mask, ShapeSet);
         XFreeGC(display, gc);
         XFreePixmap(display, mask);
@@ -297,7 +268,7 @@ void feedback_preview(void) {
     if (timer) g_source_remove(timer);
     started = g_get_monotonic_time();
     if (!paint(NULL)) return;
-    timer = g_timeout_add(10, paint, NULL);
+    timer = g_timeout_add(8, paint, NULL);
     XMapRaised(display, hud);
     XFlush(display);
 }

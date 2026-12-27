@@ -1,4 +1,4 @@
-use crate::preferences::{Animation, Preferences, Theme};
+use crate::preferences::{Preferences, Theme};
 use std::{
     mem::size_of,
     ptr::{null, null_mut},
@@ -20,37 +20,15 @@ pub const TOGGLE: i32 = 11;
 pub const SYSTEM: i32 = 12;
 const LIGHT: i32 = 13;
 pub const DARK: i32 = 14;
-pub const ANIM_SPRING: i32 = 15;
-const ANIM_PULSE: i32 = 16;
-const ANIM_LIFT: i32 = 17;
-pub const ANIM_DUPE: i32 = 18;
 
-const LABELS: [&str; 9] = [
-    "预览提示",
-    "启用复制提示",
-    "自动",
-    "浅色",
-    "深色",
-    "轻弹微勾",
-    "光环脉冲",
-    "折纸浮现",
-    "双层叠影",
-];
-
-const ANIM_TAGS: [&str; 4] = ["Spring", "Pulse", "Lift", "Dupe"];
-const ANIM_DESCS: [&str; 4] = [
-    "弹性微缩与笔触绘制",
-    "雷达光环扩散确认",
-    "无重力上浮与淡出",
-    "双层卡片剥离叠影",
-];
+const LABELS: [&str; 5] = ["预览提示", "启用复制提示", "自动", "浅色", "深色"];
 
 // Client coordinates in DIPs.
 const WIDTH: i32 = 424;
-const HEIGHT: i32 = 376;
+const HEIGHT: i32 = 216;
 const CARD: [i32; 4] = [20, 62, 404, 178];
 const TRACK: [i32; 4] = [226, 134, 390, 164];
-const CONTROLS: [(i32, u32, [i32; 4]); 9] = [
+const CONTROLS: [(i32, u32, [i32; 4]); 5] = [
     (PREVIEW, WS_GROUP | WS_TABSTOP, [326, 16, 404, 46]),
     (
         TOGGLE,
@@ -64,22 +42,6 @@ const CONTROLS: [(i32, u32, [i32; 4]); 9] = [
     ),
     (LIGHT, BS_AUTORADIOBUTTON as u32, [282, 137, 335, 161]),
     (DARK, BS_AUTORADIOBUTTON as u32, [335, 137, 387, 161]),
-    (
-        ANIM_SPRING,
-        WS_GROUP | BS_AUTORADIOBUTTON as u32,
-        [20, 212, 208, 272],
-    ),
-    (
-        ANIM_PULSE,
-        BS_AUTORADIOBUTTON as u32,
-        [216, 212, 404, 272],
-    ),
-    (ANIM_LIFT, BS_AUTORADIOBUTTON as u32, [20, 280, 208, 340]),
-    (
-        ANIM_DUPE,
-        BS_AUTORADIOBUTTON as u32,
-        [216, 280, 404, 340],
-    ),
 ];
 
 #[derive(Clone, Copy)]
@@ -146,8 +108,7 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences) {
     let scale = Scale(GetDpiForWindow(hwnd) as i32);
     for (id, style, bounds) in CONTROLS {
         let r = scale.rect(bounds);
-        let checked = id == SYSTEM + prefs.theme as i32
-            || id == ANIM_SPRING + prefs.animation as i32;
+        let checked = id == SYSTEM + prefs.theme as i32;
         let label = wide(LABELS[(id - PREVIEW) as usize]);
         let button = CreateWindowExW(
             0,
@@ -186,7 +147,7 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences) {
         uFlags: TTF_IDISHWND | TTF_SUBCLASS,
         hwnd,
         uId: GetDlgItem(hwnd, PREVIEW) as usize,
-        lpszText: w!("预览当前动效 (Ctrl+Enter)").cast_mut(),
+        lpszText: w!("预览提示 (Ctrl+Enter)").cast_mut(),
         ..Default::default()
     };
     SendMessageW(tip, TTM_ADDTOOLW, 0, &tool as *const _ as isize);
@@ -202,15 +163,6 @@ pub unsafe fn read(hwnd: HWND) -> Preferences {
             Theme::Light
         } else {
             Theme::System
-        },
-        animation: if checked(ANIM_PULSE) {
-            Animation::Pulse
-        } else if checked(ANIM_LIFT) {
-            Animation::Lift
-        } else if checked(ANIM_DUPE) {
-            Animation::Dupe
-        } else {
-            Animation::Spring
         },
     }
 }
@@ -245,12 +197,11 @@ pub unsafe fn refresh(hwnd: HWND, dark: bool) {
     let value = dark as i32;
     let arg = (&value as *const i32).cast();
     if DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, arg, 4) < 0 {
-        DwmSetWindowAttribute(hwnd, 19, arg, 4); // Windows 10 before 20H1
+        DwmSetWindowAttribute(hwnd, 19, arg, 4);
     }
     RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 
-// Colors are 0xRRGGBB, matching DWM and 32-bit DIBs. GDI takes COLORREF.
 fn swap_rb(rgb: u32) -> u32 {
     rgb.swap_bytes() >> 8
 }
@@ -270,7 +221,6 @@ pub struct Palette {
     bg: u32,
     card: u32,
     card_hover: u32,
-    card_active: u32,
     border: u32,
     divider: u32,
     track: u32,
@@ -293,7 +243,6 @@ impl Palette {
                 bg: 0x0e0f12,
                 card: 0x15161b,
                 card_hover: 0x1b1d24,
-                card_active: 0x181c26,
                 border: 0x24262e,
                 divider: 0x1e2028,
                 track: 0x101116,
@@ -313,7 +262,6 @@ impl Palette {
                 bg: 0xf6f8fb,
                 card: 0xffffff,
                 card_hover: 0xf8fafc,
-                card_active: 0xf0f7ff,
                 border: 0xe3e8ef,
                 divider: 0xedf1f6,
                 track: 0xedf1f6,
@@ -393,7 +341,7 @@ pub unsafe fn paint(hwnd: HWND, c: Palette, enabled: bool, status: &str) {
     text(
         dc,
         s.rect([34, 149, 210, 167]),
-        "设置面板与提示徽章配色",
+        "设置面板与提示配色",
         s.px(11),
         FW_NORMAL,
         c.muted,
@@ -409,21 +357,10 @@ pub unsafe fn paint(hwnd: HWND, c: Palette, enabled: bool, status: &str) {
         s.px(1).max(1),
     );
 
-    // Motion Section Kicker
-    text(
-        dc,
-        s.rect([22, 190, 320, 206]),
-        "动效样式  ·  点击即时预览",
-        s.px(11),
-        FW_SEMIBOLD,
-        c.muted,
-        DT_LEFT,
-    );
-
     // Footer Status
     text(
         dc,
-        s.rect([22, 349, 404, 367]),
+        s.rect([22, 189, 404, 207]),
         status,
         s.px(11),
         FW_NORMAL,
@@ -434,12 +371,10 @@ pub unsafe fn paint(hwnd: HWND, c: Palette, enabled: bool, status: &str) {
     EndPaint(hwnd, &ps);
 }
 
-// Common Controls v6 draws real checkbox/radio buttons through this hook, so
-// their checked states, keyboard behavior and accessible names stay native.
 pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
     let header = &*(lp as *const NMHDR);
     let id = header.idFrom as i32;
-    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=ANIM_DUPE).contains(&id) {
+    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=DARK).contains(&id) {
         return 0;
     }
     let draw = &*(lp as *const NMCUSTOMDRAW);
@@ -471,7 +406,7 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
         text(
             dc,
             s.rect([12, 29, 290, 47]),
-            "复制时在光标旁显示轻量化动效",
+            "复制时在光标旁弹出轻盈弹性小勾",
             s.px(11),
             FW_NORMAL,
             c.muted,
@@ -508,7 +443,7 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
         }
         rounded_bordered(dc, r, s.px(7), bg, bd, c.bg, bw);
         text(dc, r, label, s.px(12), FW_MEDIUM, c.text, DT_CENTER);
-    } else if (SYSTEM..=DARK).contains(&id) {
+    } else {
         fill(dc, r, c.track);
         let bg = if checked {
             c.seg_active
@@ -533,53 +468,6 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
             if checked { FW_SEMIBOLD } else { FW_NORMAL },
             if checked || hot { c.text } else { c.muted },
             DT_CENTER,
-        );
-    } else {
-        // Motion preset card
-        let idx = (id - ANIM_SPRING) as usize;
-        fill(dc, r, c.bg);
-        let bg = if checked {
-            c.card_active
-        } else if hot || down {
-            c.card_hover
-        } else {
-            c.card
-        };
-        let bd = if checked || focus {
-            c.accent
-        } else if hot {
-            c.seg_border
-        } else {
-            c.border
-        };
-        rounded_bordered(dc, r, s.px(9), bg, bd, c.bg, bw);
-
-        text(
-            dc,
-            s.rect([12, 10, 120, 30]),
-            label,
-            s.px(13),
-            FW_SEMIBOLD,
-            c.text,
-            DT_LEFT,
-        );
-        text(
-            dc,
-            s.rect([116, 11, 176, 29]),
-            ANIM_TAGS[idx],
-            s.px(10),
-            FW_SEMIBOLD,
-            if checked { c.accent } else { c.subtle },
-            DT_RIGHT,
-        );
-        text(
-            dc,
-            s.rect([12, 33, 178, 51]),
-            ANIM_DESCS[idx],
-            s.px(11),
-            FW_NORMAL,
-            c.muted,
-            DT_LEFT,
         );
     }
     CDRF_SKIPDEFAULT as isize
@@ -673,8 +561,6 @@ unsafe fn rounded_bordered(
     }
 }
 
-// Only the corners need fractional pixel coverage. Use a top-down DIB so the
-// cards, track and switch remain smooth at fractional display scales.
 unsafe fn rounded(dc: HDC, r: RECT, radius: i32, fg: u32, bg: u32) {
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     if w <= 0 || h <= 0 {
