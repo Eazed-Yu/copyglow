@@ -9,12 +9,15 @@ let timeout
 
 await listen('show-copy', ({ payload: { id, position, durationMs } }) => {
   clearTimeout(timeout)
+  const visible = Number(getComputedStyle(pill).opacity) > 0.5
   animation?.cancel()
 
   const offset = position === 'top' ? -9 : 9
   const motion = !reducedMotion.matches
   const entrance = motion ? [
-    { opacity: 0, transform: `translateY(${offset}px) scale(.89)` },
+    visible
+      ? { opacity: 1, transform: 'scale(.96)' }
+      : { opacity: 0, transform: `translateY(${offset}px) scale(.72, .85)` },
     { opacity: 1, transform: 'translateY(1px) scale(1.025)', offset: .7 },
     { opacity: 1, transform: 'translateY(0) scale(1)' },
   ] : [{ opacity: 1 }, { opacity: 1 }]

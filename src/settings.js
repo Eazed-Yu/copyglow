@@ -12,12 +12,16 @@ const duration = document.querySelector('#duration')
 const preview = document.querySelector('#preview')
 const status = document.querySelector('#status')
 const fields = [enabled, position, duration]
+const hero = document.querySelector('.hero')
+const isMac = navigator.platform.startsWith('Mac')
+if (isMac) preview.querySelector('kbd').textContent = '⌘ ↵'
 let state
 
 function render() {
   enabled.checked = state.preferences.enabled
   position.value = state.preferences.position
   duration.value = state.preferences.durationMs
+  hero.dataset.position = position.value
   const messages = {
     starting: '正在连接剪贴板…',
     watching: state.preferences.enabled ? '正在监听剪贴板' : '复制提示已暂停',
@@ -59,8 +63,20 @@ document.querySelector('.settings').addEventListener('change', async () => {
 })
 
 preview.addEventListener('click', () => invoke('preview').catch(showError))
-preview.disabled = true
+document.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && (isMac ? event.metaKey : event.ctrlKey)) {
+    event.preventDefault()
+    if (!event.repeat) preview.click()
+  }
+})
+
 try {
+  await listen('preferences-changed', ({ payload }) => {
+    if (!state) return
+    state.preferences = payload
+    render()
+  }, { target: 'settings' })
+  await listen('preferences-error', ({ payload }) => showError(payload), { target: 'settings' })
   await listen('watcher-changed', ({ payload }) => {
     if (!state) return
     state.watcher = payload

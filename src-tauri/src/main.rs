@@ -7,7 +7,7 @@ use clipboard_rs::{ClipboardHandler, ClipboardWatcher, ClipboardWatcherContext};
 use serde::{Deserialize, Serialize};
 use std::{sync::Mutex, thread};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
 };
@@ -161,6 +161,18 @@ fn save_preferences(
     state: State<'_, DesktopState>,
     preferences: Preferences,
 ) -> Result<Preferences, String> {
+    let preferences = persist_preferences(&app, &state, preferences)?;
+    let _ = app
+        .state::<CheckMenuItem<tauri::Wry>>()
+        .set_checked(preferences.enabled);
+    Ok(preferences)
+}
+
+fn persist_preferences(
+    app: &AppHandle,
+    state: &DesktopState,
+    preferences: Preferences,
+) -> Result<Preferences, String> {
     let preferences = preferences.normalize();
     let store = app.store(SETTINGS_FILE).map_err(|err| err.to_string())?;
     let mut desktop = state.lock().unwrap();
@@ -285,12 +297,39 @@ fn main() {
 
             let settings = MenuItem::with_id(app, "settings", "打开设置", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 CopyGlow", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&settings, &quit])?;
+            let enabled = CheckMenuItem::with_id(
+                app,
+                "enabled",
+                "复制提示",
+                true,
+                preferences.enabled,
+                None::<&str>,
+            )?;
+            let menu = Menu::with_items(app, &[&enabled, &settings, &quit])?;
+            app.manage(enabled);
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
                 .tooltip("CopyGlow")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
+                    "enabled" => {
+                        let item = app.state::<CheckMenuItem<tauri::Wry>>();
+                        let state = app.state::<DesktopState>();
+                        let mut prefs = state.lock().unwrap().settings.preferences;
+                        prefs.enabled = !prefs.enabled;
+                        match persist_preferences(app, &state, prefs) {
+                            Ok(saved) => {
+                                let _ = item.set_checked(saved.enabled);
+                                let _ = app.emit_to("settings", "preferences-changed", saved);
+                            }
+                            Err(error) => {
+                                let _ = item.set_checked(!prefs.enabled);
+                                eprintln!("CopyGlow: {error}");
+                                show_settings(app);
+                                let _ = app.emit_to("settings", "preferences-error", error);
+                            }
+                        }
+                    }
                     "settings" => show_settings(app),
                     "quit" => app.exit(0),
                     _ => {}

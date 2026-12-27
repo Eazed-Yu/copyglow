@@ -35,25 +35,33 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 
 .hero {
   position: relative;
-  isolation: isolate;
   display: grid;
   justify-items: center;
-  padding: 30px 16px 25px;
-  margin: 18px 0 16px;
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  background: radial-gradient(ellipse at 50% 0%, #302747 0%, #1b192a 46%, #161720 83%);
-  text-align: center;
+  align-items: start;
+  height: clamp(155px, 34vh, 270px);
+  padding: 22px 0;
+  margin: 23px 0 18px;
+  border: 1px solid #ffffff21;
+  border-radius: 16px;
+  background: #201836 url('./dusk.svg') center / cover;
+  overflow: hidden;
 }
 
-.hero h1 {
-  margin: 18px 0 0;
-  font-size: clamp(22px, 5vw, 30px);
-  font-weight: 680;
-  letter-spacing: -0.04em;
+.hero .preview-pill { transition: transform .32s cubic-bezier(.2,.8,.25,1); }
+.hero[data-position="bottom"] .preview-pill {
+  transform: translateY(calc(clamp(155px, 34vh, 270px) - 90px));
 }
-
-.hero p { margin: 8px 0 17px; color: #bdb7cf; font-size: 13px; line-height: 1.7; }
+.caption {
+  position: absolute;
+  bottom: 13px;
+  left: 16px;
+  font-size: 11px;
+  color: #e6dcffce;
+  letter-spacing: .08em;
+}
+@media (max-width: 410px) {
+  .caption, kbd { display: none; }
+}
 
 .preview-pill {
   display: inline-flex;
@@ -65,7 +73,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   padding: 0 17px 0 12px;
   border: 1px solid #dfd4ff30;
   border-radius: 999px;
-  background: linear-gradient(160deg, #292639f7, #161621fc 80%);
+  background: linear-gradient(155deg, #191921, #07070a 80%);
   box-shadow: 0 7px 20px #07051172, inset 0 1px 0 #fff1;
   color: #faf8ff;
   font-size: 14px;
@@ -93,7 +101,15 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   transform: translateY(-1px) rotate(-45deg);
 }
 
+kbd {
+  padding: 2px 5px;
+  border: 1px solid #ffffff26;
+  border-radius: 4px;
+  font: 11px system-ui;
+  color: #c4b8dd;
+}
 .preview-button {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -122,8 +138,8 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   grid-template-columns: 24px 1fr auto;
   align-items: center;
   column-gap: 9px;
-  min-height: 51px;
-  padding: 8px 14px;
+  min-height: 68px;
+  padding: 13px 19px;
   font-size: 13px;
 }
 
@@ -135,7 +151,10 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   background: currentColor;
   mask: var(--icon) center / contain no-repeat;
 }
-.setting-icon { color: #b6a7df; }
+.setting-icon { color: #b6a7df; width: 17px; height: 17px; }
+.setting-name small { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); }
+.privacy { display: inline-flex; align-items: center; gap: 5px; }
+[data-icon="shield"] { --icon: url('lucide/icons/shield-check.svg'); }
 [data-icon="play"] { --icon: url('lucide/icons/play.svg'); }
 [data-icon="bell"] { --icon: url('lucide/icons/bell.svg'); }
 [data-icon="panel-top"] { --icon: url('lucide/icons/panel-top.svg'); }

@@ -10,24 +10,23 @@
       <header class="brand">
         <img src="/src/mark.svg" alt="" width="38" height="38">
         <span>CopyGlow</span>
+        <button type="button" id="preview" class="preview-button" disabled>
+          <span data-icon="play"></span>预览提示 <kbd>Ctrl ↵</kbd>
+        </button>
       </header>
 
-      <section class="hero" aria-labelledby="intro">
+      <section class="hero" aria-label="提示位置预览">
         <div class="preview-pill" aria-hidden="true">
           <span class="check"></span>
           <span>已复制</span>
         </div>
-        <h1 id="intro">复制，心里有数。</h1>
-        <p>剪贴板更新时，给你一个轻巧的确认。</p>
-        <button type="button" id="preview" class="preview-button">
-          <span data-icon="play"></span>预览动效
-        </button>
+        <span class="caption">位置预览</span>
       </section>
 
       <form class="settings" aria-label="复制提示设置">
         <label class="setting">
           <span class="setting-icon" data-icon="bell"></span>
-          <span class="setting-name">复制提示</span>
+          <span class="setting-name">复制提示<small>剪贴板更新时显示「已复制」</small></span>
           <input id="enabled" type="checkbox" role="switch" disabled>
         </label>
         <label class="setting">
@@ -51,7 +50,7 @@
 
       <footer>
         <p id="status" role="status">正在连接剪贴板…</p>
-        <span>不读取剪贴板内容</span>
+        <span class="privacy"><span data-icon="shield"></span>不读取剪贴板内容</span>
       </footer>
     </main>
     <script type="module" src="/src/settings.js"></script>
