@@ -10,7 +10,7 @@
     <p>CopyGlow listens for clipboard ownership changes on X11 and draws a small check mark without interrupting the active application. It never reads the clipboard contents.</p>
     <p>Choose a light or dark appearance, follow your desktop theme, or pause feedback from the settings window.</p>
   </description>
-  <launchable type="desktop-id">copyglow.desktop</launchable>
-  <url type="homepage">https://github.com/Eazed-Yu/copyglow</url>
+  <launchable type="desktop-id">com.eazedyu.copyglow.desktop</launchable>
+  <url type="homepage">https://github.com/Eazed-Yu</url>
   <content_rating type="oars-1.1"/>
 </component>
