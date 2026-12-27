@@ -41,7 +41,11 @@ impl Preferences {
         let value = |key: &str| {
             contents.lines().find_map(|line| {
                 let (name, value) = line.split_once('=')?;
-                (name.trim() == key).then(|| value.trim().parse().ok())?
+                if name.trim() == key {
+                    value.trim().parse().ok()
+                } else {
+                    None
+                }
             })
         };
         Self::from_values(value("Enabled"), value("Theme"))
@@ -185,14 +189,14 @@ mod tests {
     fn portable_file_can_be_replaced_and_reloaded() -> io::Result<()> {
         let path = env::temp_dir().join(format!("copyglow-test-{}", std::process::id()));
         fs::create_dir(&path)?;
-        let store = Store::Portable(path.join("settings.ini"));
+        let file = path.join("settings.ini");
         for theme in [Theme::System, Theme::Light, Theme::Dark] {
             let prefs = Preferences {
                 enabled: theme != Theme::Light,
                 theme,
             };
-            assert!(store.save(prefs));
-            assert_eq!(store.load(), prefs);
+            save_file(&file, prefs)?;
+            assert_eq!(Preferences::parse(&fs::read_to_string(&file)?), prefs);
         }
         fs::remove_dir_all(path)
     }

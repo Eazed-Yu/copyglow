@@ -20,7 +20,7 @@ pub const TOGGLE: i32 = 11;
 pub const SYSTEM: i32 = 12;
 const LIGHT: i32 = 13;
 pub const DARK: i32 = 14;
-const LABELS: [&str; 5] = ["预览", "鼠标下方显示复制提示", "跟随系统", "浅色", "深色"];
+const LABELS: [&str; 5] = ["预览", "在鼠标旁显示复制提示", "跟随系统", "浅色", "深色"];
 
 // Client coordinates in DIPs. Shared edges are scaled before computing widths.
 const WIDTH: i32 = 384;
@@ -31,7 +31,7 @@ const CONTROLS: [(i32, u32, [i32; 4]); 5] = [
     (
         TOGGLE,
         WS_GROUP | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-        [22, 62, 362, 112],
+        [22, 62, 366, 112],
     ),
     (
         SYSTEM,
@@ -235,10 +235,21 @@ impl Palette {
         } else {
             swap_rb(GetSysColor(COLOR_HIGHLIGHT))
         };
+        Self::from_accent(dark, color)
+    }
+
+    fn from_accent(dark: bool, color: u32) -> Self {
         let (surface, text, track, selected) = if dark {
             (0x1c1c20, 0xf5f5f7, 0x121215, 0x38383e)
         } else {
             (0xfcfcfd, 0x202127, 0xebecf0, 0xffffff)
+        };
+        // Keep very light accents readable on white and deep accents on charcoal.
+        let brightness = (color >> 16) * 3 + ((color >> 8) & 255) * 6 + (color & 255);
+        let weight = if (brightness < 1280) == dark {
+            0.32
+        } else {
+            0.55
         };
         Self {
             dark,
@@ -247,7 +258,7 @@ impl Palette {
             track,
             selected,
             muted: mix(text, surface, 0.36),
-            accent: mix(text, color, 0.55),
+            accent: mix(text, color, weight),
             tint: mix(surface, color, 0.15),
         }
     }
@@ -327,7 +338,7 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette, status: &str) -> 
             c.muted,
             DT_LEFT,
         );
-        let mut rail = s.rect([302, 15, 340, 35]);
+        let rail = s.rect([302, 15, 340, 35]);
         let mut color = if checked {
             c.accent
         } else {
@@ -337,10 +348,8 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette, status: &str) -> 
             color = mix(color, c.text, 0.15);
         }
         if focus {
-            rail = inset(rail, s.px(1));
-            rounded(dc, inset(rail, -s.px(1)), s.px(11), c.accent, base);
-            rounded(dc, rail, s.px(10), c.surface, c.accent);
-            rail = inset(rail, s.px(2));
+            rounded(dc, inset(rail, -s.px(4)), s.px(14), c.accent, base);
+            rounded(dc, inset(rail, -s.px(2)), s.px(12), c.surface, c.accent);
         }
         rounded(dc, rail, s.px(10), color, base);
         let mut thumb = inset(rail, s.px(3));
@@ -382,9 +391,9 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette, status: &str) -> 
             label,
             s.px(13),
             if active { FW_SEMIBOLD } else { FW_NORMAL },
-            if id == PREVIEW {
+            if id == PREVIEW && !hot && !down {
                 c.accent
-            } else if checked {
+            } else if active {
                 c.text
             } else {
                 c.muted

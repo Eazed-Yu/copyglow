@@ -13,11 +13,16 @@
             <File Id="App" Source="$(var.Source)\CopyGlow.exe" KeyPath="yes">
               <Shortcut Id="Start" Directory="ProgramMenuFolder" Name="CopyGlow" Advertise="yes" WorkingDirectory="INSTALLDIR" />
             </File>
-            <File Id="License" Source="$(var.Source)\LICENSE"/>
+          </Component>
+          <Component Id="Documentation" Guid="*" Win64="yes">
+            <File Id="License" Source="$(var.Source)\LICENSE" KeyPath="yes"/>
           </Component>
         </Directory>
       </Directory>
     </Directory>
-    <Feature Id="Main" Title="CopyGlow" Level="1"><ComponentRef Id="Application"/></Feature>
+      <Feature Id="Main" Title="CopyGlow" Level="1">
+        <ComponentRef Id="Application"/>
+        <ComponentRef Id="Documentation"/>
+      </Feature>
   </Product>
 </Wix>

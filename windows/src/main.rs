@@ -82,6 +82,12 @@ fn main() {
         // An auto-reset event also catches relaunches during window creation.
         let reopen = CreateEventW(null(), 0, 0, w!("Local\\com.eazedyu.copyglow.showSettings"));
         if reopen.is_null() {
+            MessageBoxW(
+                null_mut(),
+                w!("无法初始化 CopyGlow"),
+                w!("CopyGlow"),
+                MB_ICONERROR,
+            );
             return;
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -181,6 +187,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_DPICHANGED => settings::resize(hwnd, &*(lp as *const RECT)),
         WM_PAINT => settings::paint(hwnd, app.palette.get()),
+        WM_SETCURSOR if wp as HWND != hwnd && lp as u16 as u32 == HTCLIENT => {
+            SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+            return 1;
+        }
         WM_NOTIFY => return settings::draw_control(hwnd, lp, app.palette.get(), app.status()),
         WM_COMMAND if wp >> 16 == BN_CLICKED as usize => match wp as u16 as i32 {
             IDCANCEL => {
@@ -237,7 +247,7 @@ unsafe fn add_tray(hwnd: HWND) -> bool {
     for (dst, ch) in data.szTip.iter_mut().zip("CopyGlow".encode_utf16()) {
         *dst = ch;
     }
-    if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
+    if Shell_NotifyIconW(NIM_ADD, &data) == 0 && Shell_NotifyIconW(NIM_MODIFY, &data) == 0 {
         return false;
     }
     data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
