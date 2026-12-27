@@ -62,7 +62,7 @@ impl App {
         } else if !self.listening.get() {
             "无法监听剪贴板变化，请重新开启提示"
         } else {
-            "仅监听变化，不读取剪贴板内容"
+            "仅监听剪贴板变化，不读取内容"
         }
     }
 
@@ -73,7 +73,8 @@ impl App {
     }
 
     fn preview(&self) {
-        self.feedback.show(self.palette.get().dark);
+        self.feedback
+            .show(self.palette.get().dark, self.prefs.get().animation);
     }
 }
 
@@ -186,23 +187,33 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             app.refresh(hwnd);
         }
         WM_DPICHANGED => settings::resize(hwnd, &*(lp as *const RECT)),
-        WM_PAINT => settings::paint(hwnd, app.palette.get()),
+        WM_PAINT => settings::paint(
+            hwnd,
+            app.palette.get(),
+            app.prefs.get().enabled && app.listening.get(),
+            app.status(),
+        ),
         WM_SETCURSOR if wp as HWND != hwnd && lp as u16 as u32 == HTCLIENT => {
             SetCursor(LoadCursorW(null_mut(), IDC_HAND));
             return 1;
         }
-        WM_NOTIFY => return settings::draw_control(hwnd, lp, app.palette.get(), app.status()),
+        WM_NOTIFY => return settings::draw_control(hwnd, lp, app.palette.get()),
         WM_COMMAND if wp >> 16 == BN_CLICKED as usize => match wp as u16 as i32 {
             IDCANCEL => {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             settings::PREVIEW | IDOK => app.preview(),
-            settings::TOGGLE | settings::SYSTEM..=settings::DARK => {
+            id @ (settings::TOGGLE
+            | settings::SYSTEM..=settings::DARK
+            | settings::ANIM_SPRING..=settings::ANIM_DUPE) => {
                 let prefs = settings::read(hwnd);
                 app.prefs.set(prefs);
                 app.update_listener(hwnd);
                 app.save_failed.set(!app.store.save(prefs));
                 app.refresh(hwnd);
+                if (settings::ANIM_SPRING..=settings::ANIM_DUPE).contains(&id) {
+                    app.preview();
+                }
             }
             _ => {}
         },

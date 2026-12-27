@@ -20,19 +20,34 @@ pub enum Theme {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Animation {
+    Spring = 0,
+    Pulse = 1,
+    Lift = 2,
+    Dupe = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preferences {
     pub enabled: bool,
     pub theme: Theme,
+    pub animation: Animation,
 }
 
 impl Preferences {
-    fn from_values(enabled: Option<u32>, theme: Option<u32>) -> Self {
+    fn from_values(enabled: Option<u32>, theme: Option<u32>, animation: Option<u32>) -> Self {
         Self {
             enabled: enabled != Some(0),
             theme: match theme {
                 Some(1) => Theme::Light,
                 Some(2) => Theme::Dark,
                 _ => Theme::System,
+            },
+            animation: match animation {
+                Some(1) => Animation::Pulse,
+                Some(2) => Animation::Lift,
+                Some(3) => Animation::Dupe,
+                _ => Animation::Spring,
             },
         }
     }
@@ -48,7 +63,7 @@ impl Preferences {
                 }
             })
         };
-        Self::from_values(value("Enabled"), value("Theme"))
+        Self::from_values(value("Enabled"), value("Theme"), value("Animation"))
     }
 
     pub fn dark(self) -> bool {
@@ -98,6 +113,7 @@ impl Store {
             Self::Registry => Preferences::from_values(
                 read_dword(PREFERENCES, w!("Enabled")),
                 read_dword(PREFERENCES, w!("Theme")),
+                read_dword(PREFERENCES, w!("Animation")),
             ),
             Self::Portable(path) => {
                 Preferences::parse(&fs::read_to_string(path).unwrap_or_default())
@@ -129,7 +145,8 @@ impl Store {
                         == ERROR_SUCCESS
                 };
                 let saved = write(w!("Enabled"), prefs.enabled as u32)
-                    && write(w!("Theme"), prefs.theme as u32);
+                    && write(w!("Theme"), prefs.theme as u32)
+                    && write(w!("Animation"), prefs.animation as u32);
                 RegCloseKey(key);
                 saved
             },
@@ -144,8 +161,8 @@ fn save_file(path: &Path, prefs: Preferences) -> io::Result<()> {
     let result = (|| {
         writeln!(
             file,
-            "Enabled={}\nTheme={}",
-            prefs.enabled as u32, prefs.theme as u32
+            "Enabled={}\nTheme={}\nAnimation={}",
+            prefs.enabled as u32, prefs.theme as u32, prefs.animation as u32
         )?;
         file.sync_all()?;
         drop(file);
@@ -166,13 +183,18 @@ mod tests {
         let defaults = Preferences {
             enabled: true,
             theme: Theme::System,
+            animation: Animation::Spring,
         };
         assert_eq!(Preferences::parse(""), defaults);
-        assert_eq!(Preferences::parse("Enabled=bad\nTheme=42"), defaults);
         assert_eq!(
-            Preferences::parse("Theme = 2\r\n"),
+            Preferences::parse("Enabled=bad\nTheme=42\nAnimation=99"),
+            defaults
+        );
+        assert_eq!(
+            Preferences::parse("Theme = 2\r\nAnimation = 3\r\n"),
             Preferences {
                 theme: Theme::Dark,
+                animation: Animation::Dupe,
                 ..defaults
             }
         );
@@ -190,10 +212,16 @@ mod tests {
         let path = env::temp_dir().join(format!("copyglow-test-{}", std::process::id()));
         fs::create_dir(&path)?;
         let file = path.join("settings.ini");
-        for theme in [Theme::System, Theme::Light, Theme::Dark] {
+        for (theme, animation) in [
+            (Theme::System, Animation::Spring),
+            (Theme::Light, Animation::Pulse),
+            (Theme::Dark, Animation::Lift),
+            (Theme::Dark, Animation::Dupe),
+        ] {
             let prefs = Preferences {
                 enabled: theme != Theme::Light,
                 theme,
+                animation,
             };
             save_file(&file, prefs)?;
             assert_eq!(Preferences::parse(&fs::read_to_string(&file)?), prefs);

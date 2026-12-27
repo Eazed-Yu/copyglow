@@ -1,4 +1,4 @@
-use crate::preferences::{Preferences, Theme};
+use crate::preferences::{Animation, Preferences, Theme};
 use std::{
     mem::size_of,
     ptr::{null, null_mut},
@@ -20,26 +20,66 @@ pub const TOGGLE: i32 = 11;
 pub const SYSTEM: i32 = 12;
 const LIGHT: i32 = 13;
 pub const DARK: i32 = 14;
-const LABELS: [&str; 5] = ["预览", "在鼠标旁显示复制提示", "跟随系统", "浅色", "深色"];
+pub const ANIM_SPRING: i32 = 15;
+const ANIM_PULSE: i32 = 16;
+const ANIM_LIFT: i32 = 17;
+pub const ANIM_DUPE: i32 = 18;
 
-// Client coordinates in DIPs. Shared edges are scaled before computing widths.
-const WIDTH: i32 = 384;
-const HEIGHT: i32 = 194;
-const TRACK: [i32; 4] = [154, 136, 362, 172];
-const CONTROLS: [(i32, u32, [i32; 4]); 5] = [
-    (PREVIEW, WS_GROUP | WS_TABSTOP, [292, 16, 362, 48]),
+const LABELS: [&str; 9] = [
+    "预览提示",
+    "启用复制提示",
+    "自动",
+    "浅色",
+    "深色",
+    "轻弹微勾",
+    "光环脉冲",
+    "折纸浮现",
+    "双层叠影",
+];
+
+const ANIM_TAGS: [&str; 4] = ["Spring", "Pulse", "Lift", "Dupe"];
+const ANIM_DESCS: [&str; 4] = [
+    "弹性微缩与笔触绘制",
+    "雷达光环扩散确认",
+    "无重力上浮与淡出",
+    "双层卡片剥离叠影",
+];
+
+// Client coordinates in DIPs.
+const WIDTH: i32 = 424;
+const HEIGHT: i32 = 376;
+const CARD: [i32; 4] = [20, 62, 404, 178];
+const TRACK: [i32; 4] = [226, 134, 390, 164];
+const CONTROLS: [(i32, u32, [i32; 4]); 9] = [
+    (PREVIEW, WS_GROUP | WS_TABSTOP, [326, 16, 404, 46]),
     (
         TOGGLE,
         WS_GROUP | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-        [22, 62, 366, 112],
+        [22, 64, 402, 118],
     ),
     (
         SYSTEM,
         WS_GROUP | BS_AUTORADIOBUTTON as u32,
-        [157, 139, 241, 169],
+        [229, 137, 282, 161],
     ),
-    (LIGHT, BS_AUTORADIOBUTTON as u32, [241, 139, 300, 169]),
-    (DARK, BS_AUTORADIOBUTTON as u32, [300, 139, 359, 169]),
+    (LIGHT, BS_AUTORADIOBUTTON as u32, [282, 137, 335, 161]),
+    (DARK, BS_AUTORADIOBUTTON as u32, [335, 137, 387, 161]),
+    (
+        ANIM_SPRING,
+        WS_GROUP | BS_AUTORADIOBUTTON as u32,
+        [20, 212, 208, 272],
+    ),
+    (
+        ANIM_PULSE,
+        BS_AUTORADIOBUTTON as u32,
+        [216, 212, 404, 272],
+    ),
+    (ANIM_LIFT, BS_AUTORADIOBUTTON as u32, [20, 280, 208, 340]),
+    (
+        ANIM_DUPE,
+        BS_AUTORADIOBUTTON as u32,
+        [216, 280, 404, 340],
+    ),
 ];
 
 #[derive(Clone, Copy)]
@@ -106,7 +146,8 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences) {
     let scale = Scale(GetDpiForWindow(hwnd) as i32);
     for (id, style, bounds) in CONTROLS {
         let r = scale.rect(bounds);
-        let checked = id == SYSTEM + prefs.theme as i32;
+        let checked = id == SYSTEM + prefs.theme as i32
+            || id == ANIM_SPRING + prefs.animation as i32;
         let label = wide(LABELS[(id - PREVIEW) as usize]);
         let button = CreateWindowExW(
             0,
@@ -145,7 +186,7 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences) {
         uFlags: TTF_IDISHWND | TTF_SUBCLASS,
         hwnd,
         uId: GetDlgItem(hwnd, PREVIEW) as usize,
-        lpszText: w!("预览 (Ctrl+Enter)").cast_mut(),
+        lpszText: w!("预览当前动效 (Ctrl+Enter)").cast_mut(),
         ..Default::default()
     };
     SendMessageW(tip, TTM_ADDTOOLW, 0, &tool as *const _ as isize);
@@ -161,6 +202,15 @@ pub unsafe fn read(hwnd: HWND) -> Preferences {
             Theme::Light
         } else {
             Theme::System
+        },
+        animation: if checked(ANIM_PULSE) {
+            Animation::Pulse
+        } else if checked(ANIM_LIFT) {
+            Animation::Lift
+        } else if checked(ANIM_DUPE) {
+            Animation::Dupe
+        } else {
+            Animation::Spring
         },
     }
 }
@@ -217,91 +267,179 @@ fn mix(a: u32, b: u32, amount: f32) -> u32 {
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
-    surface: u32,
+    bg: u32,
+    card: u32,
+    card_hover: u32,
+    card_active: u32,
+    border: u32,
+    divider: u32,
+    track: u32,
+    seg_active: u32,
+    seg_border: u32,
     text: u32,
     muted: u32,
-    track: u32,
-    selected: u32,
+    subtle: u32,
     accent: u32,
-    tint: u32,
+    live: u32,
+    pill_bg: u32,
+    switch_off: u32,
 }
 
 impl Palette {
     pub unsafe fn system(dark: bool) -> Self {
-        let mut raw = 0;
-        let mut opaque = 0;
-        let color = if DwmGetColorizationColor(&mut raw, &mut opaque) >= 0 {
-            raw & 0xffffff
+        if dark {
+            Self {
+                dark: true,
+                bg: 0x0e0f12,
+                card: 0x15161b,
+                card_hover: 0x1b1d24,
+                card_active: 0x181c26,
+                border: 0x24262e,
+                divider: 0x1e2028,
+                track: 0x101116,
+                seg_active: 0x232630,
+                seg_border: 0x343846,
+                text: 0xf3f4f6,
+                muted: 0x8a8f98,
+                subtle: 0x5c616b,
+                accent: 0x38bdf8,
+                live: 0x34d399,
+                pill_bg: 0x161922,
+                switch_off: 0x272a34,
+            }
         } else {
-            swap_rb(GetSysColor(COLOR_HIGHLIGHT))
-        };
-        Self::from_accent(dark, color)
-    }
-
-    fn from_accent(dark: bool, color: u32) -> Self {
-        let (surface, text, track, selected) = if dark {
-            (0x1c1c20, 0xf5f5f7, 0x121215, 0x38383e)
-        } else {
-            (0xfcfcfd, 0x202127, 0xebecf0, 0xffffff)
-        };
-        // Keep very light accents readable on white and deep accents on charcoal.
-        let brightness = (color >> 16) * 3 + ((color >> 8) & 255) * 6 + (color & 255);
-        let weight = if (brightness < 1280) == dark {
-            0.32
-        } else {
-            0.55
-        };
-        Self {
-            dark,
-            surface,
-            text,
-            track,
-            selected,
-            muted: mix(text, surface, 0.36),
-            accent: mix(text, color, weight),
-            tint: mix(surface, color, 0.15),
+            Self {
+                dark: false,
+                bg: 0xf6f8fb,
+                card: 0xffffff,
+                card_hover: 0xf8fafc,
+                card_active: 0xf0f7ff,
+                border: 0xe3e8ef,
+                divider: 0xedf1f6,
+                track: 0xedf1f6,
+                seg_active: 0xffffff,
+                seg_border: 0xd4dce6,
+                text: 0x0f172a,
+                muted: 0x64748b,
+                subtle: 0x94a3b8,
+                accent: 0x0284c7,
+                live: 0x10b981,
+                pill_bg: 0xedf2f7,
+                switch_off: 0xcbd5e1,
+            }
         }
     }
 }
 
-pub unsafe fn paint(hwnd: HWND, colors: Palette) {
+pub unsafe fn paint(hwnd: HWND, c: Palette, enabled: bool, status: &str) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut ps);
     let s = Scale(GetDpiForWindow(hwnd) as i32);
-    fill(dc, ps.rcPaint, colors.surface);
+
+    fill(dc, ps.rcPaint, c.bg);
+
+    // Header: Title + Status Pill
     text(
         dc,
-        s.rect([22, 16, 200, 48]),
+        s.rect([20, 16, 128, 46]),
         "CopyGlow",
-        s.px(19),
-        FW_SEMIBOLD,
-        colors.text,
+        s.px(16),
+        FW_BOLD,
+        c.text,
         DT_LEFT,
     );
-    fill(
+    let pill = s.rect([112, 21, 174, 41]);
+    rounded_bordered(dc, pill, s.px(10), c.pill_bg, c.border, c.bg, s.px(1).max(1));
+    let dot = s.rect([121, 28, 127, 34]);
+    rounded(
         dc,
-        s.rect([22, 122, 362, 123]),
-        mix(colors.surface, colors.text, 0.11),
+        dot,
+        s.px(3),
+        if enabled { c.live } else { c.subtle },
+        c.pill_bg,
     );
     text(
         dc,
-        s.rect([22, 136, 145, 172]),
-        "外观",
-        s.px(14),
-        FW_NORMAL,
-        colors.text,
+        s.rect([131, 21, 170, 41]),
+        if enabled { "运行中" } else { "已暂停" },
+        s.px(11),
+        FW_MEDIUM,
+        c.muted,
         DT_LEFT,
     );
-    rounded(dc, s.rect(TRACK), s.px(9), colors.track, colors.surface);
+
+    // General Card
+    rounded_bordered(
+        dc,
+        s.rect(CARD),
+        s.px(10),
+        c.card,
+        c.border,
+        c.bg,
+        s.px(1).max(1),
+    );
+    fill(dc, s.rect([21, 120, 403, 121]), c.divider);
+
+    // Theme Row Labels
+    text(
+        dc,
+        s.rect([34, 129, 210, 149]),
+        "外观主题",
+        s.px(13),
+        FW_MEDIUM,
+        c.text,
+        DT_LEFT,
+    );
+    text(
+        dc,
+        s.rect([34, 149, 210, 167]),
+        "设置面板与提示徽章配色",
+        s.px(11),
+        FW_NORMAL,
+        c.muted,
+        DT_LEFT,
+    );
+    rounded_bordered(
+        dc,
+        s.rect(TRACK),
+        s.px(7),
+        c.track,
+        c.border,
+        c.card,
+        s.px(1).max(1),
+    );
+
+    // Motion Section Kicker
+    text(
+        dc,
+        s.rect([22, 190, 320, 206]),
+        "动效样式  ·  点击即时预览",
+        s.px(11),
+        FW_SEMIBOLD,
+        c.muted,
+        DT_LEFT,
+    );
+
+    // Footer Status
+    text(
+        dc,
+        s.rect([22, 349, 404, 367]),
+        status,
+        s.px(11),
+        FW_NORMAL,
+        c.muted,
+        DT_LEFT,
+    );
+
     EndPaint(hwnd, &ps);
 }
 
 // Common Controls v6 draws real checkbox/radio buttons through this hook, so
 // their checked states, keyboard behavior and accessible names stay native.
-pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette, status: &str) -> LRESULT {
+pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
     let header = &*(lp as *const NMHDR);
     let id = header.idFrom as i32;
-    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=DARK).contains(&id) {
+    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=ANIM_DUPE).contains(&id) {
         return 0;
     }
     let draw = &*(lp as *const NMCUSTOMDRAW);
@@ -317,88 +455,131 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette, status: &str) -> 
     let checked = SendMessageW(header.hwndFrom, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
     let focus = GetFocus() == header.hwndFrom
         && SendMessageW(header.hwndFrom, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0;
-    let base = if id >= SYSTEM { c.track } else { c.surface };
-    fill(dc, r, base);
+    let bw = s.px(1).max(1);
+
     if id == TOGGLE {
+        fill(dc, r, c.card);
         text(
             dc,
-            s.rect([0, 2, 284, 25]),
+            s.rect([12, 9, 290, 29]),
             label,
-            s.px(14),
-            FW_NORMAL,
+            s.px(13),
+            FW_MEDIUM,
             c.text,
             DT_LEFT,
         );
         text(
             dc,
-            s.rect([0, 25, 284, 47]),
-            status,
-            s.px(12),
+            s.rect([12, 29, 290, 47]),
+            "复制时在光标旁显示轻量化动效",
+            s.px(11),
             FW_NORMAL,
             c.muted,
             DT_LEFT,
         );
-        let rail = s.rect([302, 15, 340, 35]);
-        let mut color = if checked {
-            c.accent
-        } else {
-            mix(c.surface, c.text, 0.33)
-        };
+        let rail = s.rect([330, 17, 368, 37]);
+        let mut color = if checked { c.accent } else { c.switch_off };
         if hot || down {
-            color = mix(color, c.text, 0.15);
+            color = mix(color, c.text, 0.12);
         }
         if focus {
-            rounded(dc, inset(rail, -s.px(4)), s.px(14), c.accent, base);
-            rounded(dc, inset(rail, -s.px(2)), s.px(12), c.surface, c.accent);
+            rounded(dc, inset(rail, -s.px(3)), s.px(13), c.accent, c.card);
+            rounded(dc, inset(rail, -s.px(1)), s.px(11), c.card, c.accent);
         }
-        rounded(dc, rail, s.px(10), color, base);
-        let mut thumb = inset(rail, s.px(3));
+        rounded(dc, rail, s.px(10), color, c.card);
+        let mut thumb = inset(rail, s.px(2));
         let diameter = thumb.bottom - thumb.top;
         if checked {
             thumb.left = thumb.right - diameter;
         } else {
             thumb.right = thumb.left + diameter;
         }
-        rounded(
-            dc,
-            thumb,
-            diameter,
-            if checked { c.surface } else { 0xffffff },
-            color,
-        );
-    } else {
-        let active = id == PREVIEW || checked;
-        let mut bg = if id == PREVIEW {
-            c.tint
-        } else if checked {
-            c.selected
+        rounded(dc, thumb, diameter, 0xffffff, color);
+    } else if id == PREVIEW {
+        fill(dc, r, c.bg);
+        let mut bg = c.card;
+        let mut bd = c.border;
+        if down || hot {
+            bg = c.card_hover;
+            bd = c.seg_border;
+        }
+        if focus {
+            bd = c.accent;
+        }
+        rounded_bordered(dc, r, s.px(7), bg, bd, c.bg, bw);
+        text(dc, r, label, s.px(12), FW_MEDIUM, c.text, DT_CENTER);
+    } else if (SYSTEM..=DARK).contains(&id) {
+        fill(dc, r, c.track);
+        let bg = if checked {
+            c.seg_active
+        } else if hot || down {
+            mix(c.track, c.text, 0.05)
         } else {
             c.track
         };
-        if down || hot {
-            bg = mix(bg, c.accent, if down { 0.20 } else { 0.09 });
-        }
-        let radius = s.px(6);
-        if focus {
-            rounded(dc, r, radius, c.accent, base);
-            rounded(dc, inset(r, s.px(2)), radius - s.px(2), bg, c.accent);
+        let bd = if focus {
+            c.accent
+        } else if checked {
+            c.seg_border
         } else {
-            rounded(dc, r, radius, bg, base);
-        }
+            bg
+        };
+        rounded_bordered(dc, r, s.px(5), bg, bd, c.track, bw);
         text(
             dc,
             r,
             label,
-            s.px(13),
-            if active { FW_SEMIBOLD } else { FW_NORMAL },
-            if id == PREVIEW && !hot && !down {
-                c.accent
-            } else if active {
-                c.text
-            } else {
-                c.muted
-            },
+            s.px(12),
+            if checked { FW_SEMIBOLD } else { FW_NORMAL },
+            if checked || hot { c.text } else { c.muted },
             DT_CENTER,
+        );
+    } else {
+        // Motion preset card
+        let idx = (id - ANIM_SPRING) as usize;
+        fill(dc, r, c.bg);
+        let bg = if checked {
+            c.card_active
+        } else if hot || down {
+            c.card_hover
+        } else {
+            c.card
+        };
+        let bd = if checked || focus {
+            c.accent
+        } else if hot {
+            c.seg_border
+        } else {
+            c.border
+        };
+        rounded_bordered(dc, r, s.px(9), bg, bd, c.bg, bw);
+
+        text(
+            dc,
+            s.rect([12, 10, 120, 30]),
+            label,
+            s.px(13),
+            FW_SEMIBOLD,
+            c.text,
+            DT_LEFT,
+        );
+        text(
+            dc,
+            s.rect([116, 11, 176, 29]),
+            ANIM_TAGS[idx],
+            s.px(10),
+            FW_SEMIBOLD,
+            if checked { c.accent } else { c.subtle },
+            DT_RIGHT,
+        );
+        text(
+            dc,
+            s.rect([12, 33, 178, 51]),
+            ANIM_DESCS[idx],
+            s.px(11),
+            FW_NORMAL,
+            c.muted,
+            DT_LEFT,
         );
     }
     CDRF_SKIPDEFAULT as isize
@@ -469,10 +650,36 @@ unsafe fn fill(dc: HDC, r: RECT, color: u32) {
     SetDCBrushColor(dc, old);
 }
 
+unsafe fn rounded_bordered(
+    dc: HDC,
+    r: RECT,
+    radius: i32,
+    fill_color: u32,
+    border_color: u32,
+    outer_bg: u32,
+    border_w: i32,
+) {
+    if border_color == fill_color {
+        rounded(dc, r, radius, fill_color, outer_bg);
+    } else {
+        rounded(dc, r, radius, border_color, outer_bg);
+        rounded(
+            dc,
+            inset(r, border_w),
+            (radius - border_w).max(0),
+            fill_color,
+            border_color,
+        );
+    }
+}
+
 // Only the corners need fractional pixel coverage. Use a top-down DIB so the
-// track and switch remain smooth at fractional display scales.
+// cards, track and switch remain smooth at fractional display scales.
 unsafe fn rounded(dc: HDC, r: RECT, radius: i32, fg: u32, bg: u32) {
     let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if w <= 0 || h <= 0 {
+        return;
+    }
     let radius = radius.min(w / 2).min(h / 2);
     if radius <= 0 || fg == bg {
         fill(dc, r, fg);
