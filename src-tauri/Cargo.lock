@@ -489,6 +489,7 @@ name = "copyglow"
 version = "0.1.0"
 dependencies = [
  "clipboard-rs",
+ "gtk",
  "serde",
  "serde_json",
  "tauri",

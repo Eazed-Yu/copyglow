@@ -291,6 +291,12 @@ fn main() {
             }));
             if !wayland_session() {
                 if let Some(hud) = app.get_webview_window("hud") {
+                    // Tao needs a GDK window to apply the input shape to a hidden HUD.
+                    #[cfg(target_os = "linux")]
+                    {
+                        use gtk::prelude::WidgetExt;
+                        hud.gtk_window()?.realize();
+                    }
                     hud.set_ignore_cursor_events(true)?;
                 }
             }
