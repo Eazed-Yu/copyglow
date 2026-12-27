@@ -48,7 +48,7 @@ impl Preferences {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum WatcherStatus {
     Starting,
@@ -208,11 +208,15 @@ impl ClipboardHandler for ClipboardEvents {
     }
 }
 
+fn wayland_session() -> bool {
+    cfg!(target_os = "linux")
+        && (std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland"))
+}
+
 fn start_watcher(app: AppHandle) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
-    {
+    if wayland_session() {
         report_watcher(&app, WatcherStatus::Wayland);
         return Ok(());
     }
@@ -230,7 +234,10 @@ fn start_watcher(app: AppHandle) -> std::io::Result<()> {
             };
             watcher.add_handler(ClipboardEvents(app.clone()));
             report_watcher(&app, WatcherStatus::Watching);
-            watcher.start_watch();
+            // The platform watcher can panic if its OS connection drops.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                watcher.start_watch();
+            }));
             report_watcher(&app, WatcherStatus::Unavailable);
         })?;
     Ok(())
@@ -267,11 +274,7 @@ fn main() {
                 hud_ready: false,
                 last_toast: 0,
             }));
-            #[cfg(target_os = "linux")]
-            let use_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-            #[cfg(not(target_os = "linux"))]
-            let use_wayland = false;
-            if !use_wayland {
+            if !wayland_session() {
                 if let Some(hud) = app.get_webview_window("hud") {
                     hud.set_ignore_cursor_events(true)?;
                 }

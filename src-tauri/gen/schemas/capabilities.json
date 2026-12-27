@@ -1,1 +1,0 @@
-{"desktop":{"identifier":"desktop","description":"Listen for local events emitted by CopyGlow","local":true,"windows":["settings","hud"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}}

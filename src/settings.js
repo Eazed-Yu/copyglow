@@ -24,6 +24,7 @@ function render() {
     wayland: '原生 Wayland 暂不支持复制提示，请使用 X11 会话',
     unavailable: '无法连接剪贴板',
   }
+  preview.disabled = state.watcher === 'wayland'
   status.textContent = messages[state.watcher]
   status.dataset.state = state.watcher === 'watching' && state.preferences.enabled ? 'active' : ''
 }
@@ -67,7 +68,6 @@ try {
   }, { target: 'settings' })
   await load()
   fields.forEach(field => { field.disabled = false })
-  preview.disabled = false
 } catch (error) {
   showError(error)
 }
