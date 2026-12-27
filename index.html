@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CopyGlow</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="brand">
+        <img src="/src/mark.svg" alt="" width="38" height="38">
+        <span>CopyGlow</span>
+      </header>
+
+      <section class="hero" aria-labelledby="intro">
+        <div class="preview-pill" aria-hidden="true">
+          <span class="check"></span>
+          <span>已复制</span>
+        </div>
+        <h1 id="intro">复制，心里有数。</h1>
+        <p>剪贴板更新时，给你一个轻巧的确认。</p>
+        <button type="button" id="preview" class="preview-button">
+          <span data-icon="play"></span>预览动效
+        </button>
+      </section>
+
+      <form class="settings" aria-label="复制提示设置">
+        <label class="setting">
+          <span class="setting-icon" data-icon="bell"></span>
+          <span class="setting-name">复制提示</span>
+          <input id="enabled" type="checkbox" role="switch" disabled>
+        </label>
+        <label class="setting">
+          <span class="setting-icon" data-icon="panel-top"></span>
+          <span class="setting-name">提示位置</span>
+          <select id="position" disabled>
+            <option value="top">顶部居中</option>
+            <option value="bottom">底部居中</option>
+          </select>
+        </label>
+        <label class="setting">
+          <span class="setting-icon" data-icon="timer"></span>
+          <span class="setting-name">停留时间</span>
+          <select id="duration" disabled>
+            <option value="650">0.65 秒</option>
+            <option value="1000">1 秒</option>
+            <option value="1600">1.6 秒</option>
+          </select>
+        </label>
+      </form>
+
+      <footer>
+        <p id="status" role="status">正在连接剪贴板…</p>
+        <span>不读取剪贴板内容</span>
+      </footer>
+    </main>
+    <script type="module" src="/src/settings.js"></script>
+  </body>
+</html>
