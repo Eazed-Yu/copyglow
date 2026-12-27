@@ -51,6 +51,9 @@ final class SettingsWindow: NSWindow {
   private let onEnabledChange: () -> Void
   private let preview: () -> Void
 
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { return nil }
+
   init(onEnabledChange: @escaping () -> Void, preview: @escaping () -> Void) {
     self.onEnabledChange = onEnabledChange
     self.preview = preview
@@ -96,6 +99,10 @@ final class SettingsWindow: NSWindow {
     ])
     privacy.spacing = 5
 
+    for row in [header, enabledRow, themeRow] {
+      row.distribution = .fill
+      row.alignment = .centerY
+    }
     guard let content = contentView else { return }
     for view in [header, card, privacy] {
       view.translatesAutoresizingMaskIntoConstraints = false

@@ -90,13 +90,18 @@ final class CopyIndicator: NSObject {
     CATransaction.commit()
     panel.orderFrontRegardless()
 
-    let timer = Timer(timeInterval: duration, target: self, selector: #selector(dismiss),
+    let timer = Timer(timeInterval: duration, target: self, selector: #selector(finishDisplay(_:)),
                       userInfo: nil, repeats: false)
     RunLoop.main.add(timer, forMode: .common)
     dismissal = timer
   }
 
-  @objc func dismiss() {
+  @objc private func finishDisplay(_ timer: Timer) {
+    guard timer === dismissal else { return }
+    dismiss()
+  }
+
+  func dismiss() {
     dismissal?.invalidate()
     dismissal = nil
     panel.orderOut(nil)

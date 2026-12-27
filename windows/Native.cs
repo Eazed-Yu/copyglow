@@ -5,6 +5,7 @@ namespace CopyGlow;
 
 internal static class Native
 {
+    internal const int WM_DESTROY = 0x0002;
     internal const int WM_CLIPBOARDUPDATE = 0x031D;
     internal const int WM_SETTINGCHANGE = 0x001A;
     internal const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
@@ -12,6 +13,7 @@ internal static class Native
     private const int WS_EX_TRANSPARENT = 0x20;
     private const int WS_EX_TOOLWINDOW = 0x80;
     private const int WS_EX_NOACTIVATE = 0x08000000;
+    private static readonly nint HWND_TOPMOST = -1;
     private const uint SWP_NOACTIVATE = 0x10;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
@@ -87,6 +89,6 @@ internal static class Native
         int below = cursor.Y + (int)Math.Round(16 * scale);
         int target = below + size > work.Bottom ? cursor.Y - size - (int)Math.Round(12 * scale) : below;
         int y = Math.Clamp(target, work.Top, Math.Max(work.Top, work.Bottom - size));
-        return SetWindowPos(hwnd, -1, x, y, size, size, SWP_NOACTIVATE);
+        return SetWindowPos(hwnd, HWND_TOPMOST, x, y, size, size, SWP_NOACTIVATE);
     }
 }

@@ -9,12 +9,14 @@ namespace CopyGlow;
 
 public partial class FeedbackWindow : Window
 {
+    private readonly double sizeDip;
     private readonly nint hwnd;
     private readonly DispatcherTimer lifetime = new() { Interval = TimeSpan.FromMilliseconds(650) };
 
     public FeedbackWindow()
     {
         InitializeComponent();
+        sizeDip = Width;
         hwnd = new WindowInteropHelper(this).EnsureHandle();
         Native.MakeClickThrough(hwnd);
         lifetime.Tick += (_, _) => Dismiss();
@@ -28,16 +30,21 @@ public partial class FeedbackWindow : Window
 
     internal void Play()
     {
-        if (!Native.PositionUnderCursor(hwnd, Width)) return;
+        if (!Native.PositionUnderCursor(hwnd, sizeDip)) return;
 
         lifetime.Stop();
-        // Replace both clocks on every update, including when motion was just disabled.
+        // Clear the previous opacity before the new fade's delayed start.
+        Badge.BeginAnimation(OpacityProperty, null);
         bool animate = SystemParameters.ClientAreaAnimation;
         Check.BeginAnimation(Shape.StrokeDashOffsetProperty, animate
             ? new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(175)) : null);
-        Badge.BeginAnimation(OpacityProperty, animate
-            ? new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(180))
-                { BeginTime = TimeSpan.FromMilliseconds(470) } : null);
+        if (animate)
+        {
+            Badge.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(180))
+            {
+                BeginTime = lifetime.Interval - TimeSpan.FromMilliseconds(180)
+            });
+        }
         if (!IsVisible) Show();
         lifetime.Start();
     }

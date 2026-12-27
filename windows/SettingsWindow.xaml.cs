@@ -54,6 +54,8 @@ public partial class SettingsWindow : Window
     {
         if (message == Native.WM_CLIPBOARDUPDATE && listening)
             feedback.Play();
+        else if (message == Native.WM_DESTROY && listening)
+            Native.RemoveClipboardFormatListener(handle);
         else if (message is Native.WM_SETTINGCHANGE or Native.WM_DWMCOLORIZATIONCOLORCHANGED)
             Dispatcher.InvokeAsync(ApplyTheme);
         return 0;

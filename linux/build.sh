@@ -10,6 +10,7 @@ cc -std=c11 -Wall -Wextra -Werror -O2 linux/feedback.c linux/settings.c \
   -o "$root/usr/bin/copyglow" $(pkg-config --cflags --libs "${libs[@]}") -lm
 install -Dm644 linux/copyglow.png "$root/usr/share/icons/hicolor/512x512/apps/copyglow.png"
 install -Dm644 linux/copyglow.desktop "$root/usr/share/applications/copyglow.desktop"
+install -Dm644 linux/copyglow.appdata.xml "$root/usr/share/metainfo/copyglow.appdata.xml"
 install -Dm644 LICENSE "$root/usr/share/doc/copyglow/copyright"
 mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<'EOF'

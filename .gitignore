@@ -3,7 +3,3 @@
 /macos/.build/
 .DS_Store
 *.local
-/node_modules/
-/dist/
-/src-tauri/target/
-/src-tauri/gen/
