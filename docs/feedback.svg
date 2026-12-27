@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 210" width="760" height="210">
+  <title>CopyGlow · 光标跟随动效示意（放大两倍）</title>
+  <defs>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle fill="#8891a1" opacity=".26" cx="9" cy="9" r=".8"/>
+    </pattern>
+    <path id="pointer" d="M0 0L.2 15 4.1 11.3 7.1 17.8 9.6 16.5 6.5 10.4 12.1 10Z" stroke-width="1.1" stroke-linejoin="round"/>
+    <g id="sample">
+      <g class="move">
+        <use href="#pointer" fill="var(--cursor)" stroke="var(--inverse)"/>
+        <g transform="translate(20 24)">
+          <g class="badge">
+            <circle r="6.6" stroke-width=".8" stroke="var(--rim)" fill="var(--surface)"/>
+            <path class="tick" fill="none" d="M-3.2 .05 -1.05 2.2 3.3 -2.35" stroke="var(--ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+        </g>
+      </g>
+    </g>
+  </defs>
+  <style>
+    .light { --cursor:#25272a; --inverse:white; --surface:#fafcfc; --rim:#b1bfc0; --ink:#007855 }
+    .dark { --cursor:white; --inverse:#141519; --surface:#202429; --rim:#5c646a; --ink:#70edbf }
+    .move { animation:move 2.6s cubic-bezier(.25,.1,.25,1) infinite }
+    .badge { animation:show 2.6s linear infinite }
+    .tick { stroke-dasharray:11; animation:write 2.6s ease-out infinite }
+    @keyframes move {
+      0%,20%,100% { transform:translate(-19px,6px) }
+      42%,65% { transform:translate(22px,-5px) }
+    }
+    @keyframes show {
+      0%,19.99%,40%,100% { opacity:0 }
+      20% { opacity:1; transform:scale(.92) }
+      25.4%,35.77% { opacity:1; transform:scale(1) }
+    }
+    @keyframes write {
+      0%,20% { stroke-dashoffset:11 }
+      25.4%,100% { stroke-dashoffset:0 }
+    }
+    @media (prefers-reduced-motion:reduce) { .move,.badge,.tick { animation:none } }
+  </style>
+  <rect width="375" height="210" rx="16" fill="#f2f4f7"/>
+  <rect x="385" width="375" height="210" rx="16" fill="#17191f"/>
+  <rect width="760" height="210" fill="url(#dots)"/>
+  <use href="#sample" class="light" transform="translate(165 80) scale(2)"/>
+  <use href="#sample" class="dark" transform="translate(550 80) scale(2)"/>
+  <g font-family="system-ui,sans-serif" font-size="11" letter-spacing="1.5">
+    <text x="20" y="28" fill="#687080">LIGHT</text>
+    <text x="405" y="28" fill="#b1b7c4">DARK</text>
+  </g>
+</svg>

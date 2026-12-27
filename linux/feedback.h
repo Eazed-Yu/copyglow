@@ -3,7 +3,7 @@
 
 typedef struct { double r, g, b; } RGB;
 typedef struct {
-    RGB surface, ink;
+    RGB surface, rim, ink;
     int scale;
     gboolean enabled, animate;
 } Feedback;

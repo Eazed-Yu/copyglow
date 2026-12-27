@@ -57,7 +57,7 @@ final class SettingsWindow: NSWindow {
   init(onEnabledChange: @escaping () -> Void, preview: @escaping () -> Void) {
     self.onEnabledChange = onEnabledChange
     self.preview = preview
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 440, height: 290),
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 250),
                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                backing: .buffered, defer: false)
     title = "CopyGlow 设置"
@@ -80,7 +80,7 @@ final class SettingsWindow: NSWindow {
     toggle.action = #selector(changeEnabled(_:))
     let description = NSStackView(views: [
       label("复制提示", size: 14, weight: .medium),
-      label("复制时在鼠标下方短暂显示对勾", size: 12, color: .secondaryLabelColor)
+      label("复制时，小勾跟随鼠标移动", size: 12, color: .secondaryLabelColor)
     ])
     description.orientation = .vertical
     description.alignment = .leading
@@ -119,15 +119,15 @@ final class SettingsWindow: NSWindow {
     NSLayoutConstraint.activate([
       card.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
       card.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-      card.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: 22),
-      card.heightAnchor.constraint(equalToConstant: 144),
-      enabledRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: -36),
-      themeRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: 36),
+      card.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: 16),
+      card.heightAnchor.constraint(equalToConstant: 116),
+      enabledRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: -29),
+      themeRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: 29),
       header.leadingAnchor.constraint(equalTo: card.leadingAnchor),
       header.trailingAnchor.constraint(equalTo: card.trailingAnchor),
       header.centerYAnchor.constraint(equalTo: card.topAnchor, constant: -34),
       privacy.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 2),
-      privacy.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 14)
+      privacy.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 10)
     ])
   }
 

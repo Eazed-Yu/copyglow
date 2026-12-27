@@ -38,8 +38,9 @@ static void appearance(void) {
         accent = (RGB){selected.red, selected.green, selected.blue};
     RGB base = dark ? (RGB){.095,.095,.105} : (RGB){1,1,1};
     RGB text = dark ? (RGB){.95,.95,.97} : (RGB){.105,.105,.12};
-    prefs.surface = mix(text, accent, .46);
-    prefs.ink = base;
+    prefs.surface = dark ? (RGB){.125,.141,.161} : (RGB){.98,.988,.988};
+    prefs.rim = dark ? (RGB){.36,.39,.415} : (RGB){.694,.75,.753};
+    prefs.ink = dark ? (RGB){.44,.93,.75} : (RGB){0,.47,.33};
     prefs.scale = gtk_widget_get_scale_factor(window);
     g_autofree char *css = g_strdup_printf(
         "#settings { background: #%06x; } #settings label { color: #%06x; }"
@@ -52,7 +53,7 @@ static void appearance(void) {
         "#settings .preview { background: #%06x; padding: 7px 16px; }"
         "#settings .preview:hover { background: #%06x; }",
         hex(mix(base, accent, .04)), hex(text), hex(mix(text,base,.33)), hex(base), hex(text),
-        hex(mix(base,text,.18)), hex(mix(base,accent,.17)), hex(prefs.surface),
+        hex(mix(base,text,.18)), hex(mix(base,accent,.17)), hex(mix(text, accent, .46)),
         hex(mix(base,accent,.21)), hex(mix(base,accent,.32)));
     gtk_css_provider_load_from_data(styles, css, -1, NULL);
 }
@@ -95,8 +96,8 @@ static void activate(GtkApplication *app, gpointer data) {
     g_signal_connect(window, "delete-event", G_CALLBACK(gtk_widget_hide_on_delete), NULL);
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_column_spacing(GTK_GRID(grid), 40);
-    gtk_grid_set_row_spacing(GTK_GRID(grid), 20);
-    gtk_container_set_border_width(GTK_CONTAINER(grid), 24);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 15);
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 20);
     gtk_container_add(GTK_CONTAINER(window), grid);
     GtkWidget *preview = gtk_button_new_with_label("预览");
     gtk_style_context_add_class(gtk_widget_get_style_context(preview), "preview");
@@ -109,7 +110,7 @@ static void activate(GtkApplication *app, gpointer data) {
     status = label("", "note");
     GtkWidget *exit_button = gtk_button_new_with_label("退出");
     g_signal_connect(exit_button, "clicked", G_CALLBACK(quit), NULL);
-    GtkWidget *rows[][2] = {{label("CopyGlow", "title"), preview}, {label("鼠标下方显示复制提示", NULL), toggle},
+    GtkWidget *rows[][2] = {{label("CopyGlow", "title"), preview}, {label("在鼠标旁显示复制提示", NULL), toggle},
                            {label("外观", NULL), theme}, {status, exit_button}};
     for (int i = 0; i < 4; ++i) {
         gtk_grid_attach(GTK_GRID(grid), rows[i][0], 0, i, 1, 1);
