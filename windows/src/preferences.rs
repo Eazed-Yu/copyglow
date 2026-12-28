@@ -36,12 +36,23 @@ pub enum Position {
 pub enum Style {
     Flat = 0,
     Glossy = 1,
+    Linear = 2,
+    Vercel = 3,
+    Discord = 4,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Content {
+    // Preserve the v0.9 Text value for installed and portable preferences.
+    Icon = 0,
+    Both = 1,
+    Text = 2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preferences {
     pub style: Style,
-    pub text: bool,
+    pub content: Content,
     pub size: u32,
     pub opacity: u32,
     pub position: Position,
@@ -61,15 +72,20 @@ impl Preferences {
     ) -> Self {
         Self {
             // v0.8 stored only the style. Preserve its original content on upgrade.
-            text: match text {
-                Some(0) => false,
-                Some(1) => true,
-                _ => style != Some(1),
+            content: match text {
+                Some(0) => Content::Icon,
+                Some(1) => Content::Both,
+                Some(2) => Content::Text,
+                _ if style == Some(1) => Content::Icon,
+                _ => Content::Both,
             },
             size: size.filter(|v| (75..=200).contains(v)).unwrap_or(100),
             opacity: opacity.filter(|v| (50..=100).contains(v)).unwrap_or(90),
             style: match style {
                 Some(1) => Style::Glossy,
+                Some(2) => Style::Linear,
+                Some(3) => Style::Vercel,
+                Some(4) => Style::Discord,
                 _ => Style::Flat,
             },
             enabled: enabled != Some(0),
@@ -195,7 +211,7 @@ impl Store {
                     && write(w!("Theme"), prefs.theme as u32)
                     && write(w!("Position"), prefs.position as u32)
                     && write(w!("Style"), prefs.style as u32)
-                    && write(w!("Text"), prefs.text as u32)
+                    && write(w!("Text"), prefs.content as u32)
                     && write(w!("Size"), prefs.size)
                     && write(w!("Opacity"), prefs.opacity);
                 RegCloseKey(key);
@@ -216,7 +232,7 @@ fn save_file(path: &Path, prefs: Preferences) -> io::Result<()> {
             prefs.theme as u32,
             prefs.position as u32,
             prefs.style as u32,
-            prefs.text as u32,
+            prefs.content as u32,
             prefs.size,
             prefs.opacity
         )?;
@@ -308,16 +324,18 @@ mod tests {
             theme: Theme::System,
             position: Position::Right,
             style: Style::Flat,
-            text: true,
+            content: Content::Both,
             size: 100,
             opacity: 90,
         };
-        assert!(!Preferences::parse("Style=1").text);
-        assert!(Preferences::parse("Style=1\nText=1").text);
+        assert_eq!(Preferences::parse("Style=1").content, Content::Icon);
+        assert_eq!(Preferences::parse("Style=1\nText=1").content, Content::Both);
+        assert_eq!(Preferences::parse("Text=0").content, Content::Icon);
+        assert_eq!(Preferences::parse("Text=2").content, Content::Text);
         assert_eq!(Preferences::parse("Size=0\nOpacity=200"), defaults);
         assert_eq!(Preferences::parse(""), defaults);
         assert_eq!(
-            Preferences::parse("Enabled=bad\nTheme=42\nPosition=4\nStyle=2"),
+            Preferences::parse("Enabled=bad\nTheme=42\nPosition=4\nStyle=5"),
             defaults
         );
         assert_eq!(
@@ -345,11 +363,13 @@ mod tests {
             (Theme::System, Position::Right, Style::Flat),
             (Theme::Light, Position::Left, Style::Glossy),
             (Theme::Dark, Position::Above, Style::Flat),
-            (Theme::System, Position::Below, Style::Glossy),
+            (Theme::System, Position::Below, Style::Linear),
+            (Theme::Light, Position::Right, Style::Vercel),
+            (Theme::Dark, Position::Left, Style::Discord),
         ] {
             let prefs = Preferences {
                 enabled: theme != Theme::Light,
-                text: theme != Theme::System,
+                content: Content::Text,
                 size: 135,
                 opacity: 75,
                 position,

@@ -1,4 +1,4 @@
-use crate::preferences::{Position, Preferences, Style, Theme};
+use crate::preferences::{Content, Position, Preferences, Style, Theme};
 use cpui_render::{Color, Font, FontWeight, Frame, Rect};
 use std::{
     mem::size_of,
@@ -28,14 +28,18 @@ const ABOVE: i32 = 18;
 const BELOW: i32 = 19;
 const FLAT: i32 = 20;
 const GLOSSY: i32 = 21;
-const TEXT: i32 = 22;
-const CHECK: i32 = 23;
-const SMALLER: i32 = 24;
-const LARGER: i32 = 25;
-const FADE: i32 = 26;
-pub const OPAQUE: i32 = 27;
+const LINEAR: i32 = 22;
+const VERCEL: i32 = 23;
+const DISCORD: i32 = 24;
+const BOTH: i32 = 25;
+const ICON_ONLY: i32 = 26;
+const TEXT_ONLY: i32 = 27;
+const SMALLER: i32 = 28;
+const LARGER: i32 = 29;
+const FADE: i32 = 30;
+pub const OPAQUE: i32 = 31;
 
-const LABELS: [&str; 18] = [
+const LABELS: [&str; 22] = [
     "预览提示",
     "启用复制提示",
     "开机自动启动",
@@ -48,8 +52,12 @@ const LABELS: [&str; 18] = [
     "下方",
     "简约",
     "拟物",
-    "文字和对勾",
-    "仅对勾",
+    "Linear",
+    "Vercel",
+    "Discord",
+    "图文",
+    "仅图标",
+    "仅文字",
     "减小提示",
     "放大提示",
     "降低不透明度",
@@ -61,7 +69,7 @@ const WIDTH: i32 = 424;
 const HEIGHT: i32 = 558;
 const CARD: [i32; 4] = [20, 114, 404, 520];
 const TRACK: [i32; 4] = [226, 244, 390, 274];
-const CONTROLS: [(i32, u32, [i32; 4]); 18] = [
+const CONTROLS: [(i32, u32, [i32; 4]); 22] = [
     (PREVIEW, WS_GROUP | WS_TABSTOP, [326, 43, 404, 73]),
     (
         TOGGLE,
@@ -91,15 +99,19 @@ const CONTROLS: [(i32, u32, [i32; 4]); 18] = [
     (
         FLAT,
         WS_GROUP | BS_AUTORADIOBUTTON as u32,
-        [265, 363, 326, 387],
+        [108, 363, 154, 387],
     ),
-    (GLOSSY, BS_AUTORADIOBUTTON as u32, [326, 363, 387, 387]),
+    (GLOSSY, BS_AUTORADIOBUTTON as u32, [154, 363, 200, 387]),
+    (LINEAR, BS_AUTORADIOBUTTON as u32, [200, 363, 258, 387]),
+    (VERCEL, BS_AUTORADIOBUTTON as u32, [258, 363, 316, 387]),
+    (DISCORD, BS_AUTORADIOBUTTON as u32, [316, 363, 387, 387]),
     (
-        TEXT,
+        BOTH,
         WS_GROUP | BS_AUTORADIOBUTTON as u32,
-        [229, 421, 316, 445],
+        [207, 421, 261, 445],
     ),
-    (CHECK, BS_AUTORADIOBUTTON as u32, [316, 421, 387, 445]),
+    (ICON_ONLY, BS_AUTORADIOBUTTON as u32, [261, 421, 324, 445]),
+    (TEXT_ONLY, BS_AUTORADIOBUTTON as u32, [324, 421, 387, 445]),
     (SMALLER, WS_GROUP | WS_TABSTOP, [118, 479, 142, 503]),
     (LARGER, WS_TABSTOP, [184, 479, 208, 503]),
     (FADE, WS_GROUP | WS_TABSTOP, [297, 479, 321, 503]),
@@ -173,7 +185,12 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences, autostart: bool) {
         let checked = id == SYSTEM + prefs.theme as i32
             || id == RIGHT + prefs.position as i32
             || id == FLAT + prefs.style as i32
-            || id == if prefs.text { TEXT } else { CHECK };
+            || id
+                == match prefs.content {
+                    Content::Both => BOTH,
+                    Content::Icon => ICON_ONLY,
+                    Content::Text => TEXT_ONLY,
+                };
         let label = wide(LABELS[(id - PREVIEW) as usize]);
         let button = CreateWindowExW(
             0,
@@ -222,7 +239,13 @@ pub unsafe fn read(hwnd: HWND, previous: Preferences, id: i32) -> Preferences {
     let checked = |id| SendDlgItemMessageW(hwnd, id, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
     Preferences {
         enabled: checked(TOGGLE),
-        text: checked(TEXT),
+        content: if checked(TEXT_ONLY) {
+            Content::Text
+        } else if checked(ICON_ONLY) {
+            Content::Icon
+        } else {
+            Content::Both
+        },
         size: match id {
             SMALLER => (previous.size - 5).max(75),
             LARGER => (previous.size + 5).min(200),
@@ -233,7 +256,13 @@ pub unsafe fn read(hwnd: HWND, previous: Preferences, id: i32) -> Preferences {
             OPAQUE => (previous.opacity + 5).min(100),
             _ => previous.opacity,
         },
-        style: if checked(GLOSSY) {
+        style: if checked(DISCORD) {
+            Style::Discord
+        } else if checked(VERCEL) {
+            Style::Vercel
+        } else if checked(LINEAR) {
+            Style::Linear
+        } else if checked(GLOSSY) {
             Style::Glossy
         } else {
             Style::Flat
@@ -522,21 +551,13 @@ fn draw_settings(
     panel(frame, rect([192, 302, 390, 332]), 6., c.track, c.border);
     label(
         frame,
-        rect([34, 355, 184, 375]),
+        rect([34, 360, 104, 390]),
         "提示样式",
         medium,
         c.text,
         false,
     );
-    label(
-        frame,
-        rect([34, 375, 210, 393]),
-        "黑白细边框或绿色立体胶囊",
-        normal,
-        c.muted,
-        false,
-    );
-    panel(frame, rect([262, 360, 390, 390]), 6., c.track, c.border);
+    panel(frame, rect([105, 360, 390, 390]), 6., c.track, c.border);
     for y in [404, 462] {
         frame.rect(rect([34, y, 390, y + 1]), Color::hex(c.divider));
     }
@@ -551,12 +572,12 @@ fn draw_settings(
     label(
         frame,
         rect([34, 433, 210, 451]),
-        "是否显示「已复制」",
+        "选择胶囊内显示的内容",
         normal,
         c.muted,
         false,
     );
-    panel(frame, rect([226, 418, 390, 448]), 6., c.track, c.border);
+    panel(frame, rect([204, 418, 390, 448]), 6., c.track, c.border);
     for (left, x, title, value) in [
         (34, 115, "提示大小", prefs.size),
         (226, 294, "不透明度", prefs.opacity),

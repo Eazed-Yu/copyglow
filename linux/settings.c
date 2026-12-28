@@ -8,7 +8,7 @@
 
 static GtkWidget *window, *toggle, *autostart_toggle, *tray_toggle;
 static GtkWidget *status_label, *status_dot, *status_pill_text;
-static GtkWidget *theme_buttons[3], *position_buttons[4], *style_buttons[2], *content_buttons[2], *sample;
+static GtkWidget *theme_buttons[3], *position_buttons[4], *style_buttons[5], *content_buttons[3], *sample;
 static GtkWidget *size_scale, *opacity_scale, *size_value, *opacity_value;
 static GtkCssProvider *styles;
 static AppIndicator *tray;
@@ -117,6 +117,7 @@ static void appearance(void) {
         "#settings .seg-btn { background: transparent; border: 1px solid transparent; border-radius: 4px;"
         "  padding: 3px 10px; font-size: 12px; font-weight: 500; min-height: 0; min-width: 0;"
         "  outline-offset: -2px; -gtk-outline-radius: 4px; }"
+        "#settings .styles .seg-btn { padding: 3px 7px; }"
         "#settings .seg-btn label { color: @cg_muted; }"
         "#settings .seg-btn:hover label, #settings .seg-btn.active label { color: @cg_text; }"
         "#settings .seg-btn.active { background: @cg_seg; border-color: @cg_edge; }"
@@ -258,7 +259,7 @@ static void save_prefs(void) {
     g_key_file_set_integer(file, "feedback", "theme", theme_mode);
     g_key_file_set_integer(file, "feedback", "position", prefs.position);
     g_key_file_set_integer(file, "feedback", "style", prefs.style);
-    g_key_file_set_boolean(file, "feedback", "text", prefs.content == FEEDBACK_TEXT_CHECK);
+    g_key_file_set_integer(file, "feedback", "content", prefs.content);
     g_key_file_set_integer(file, "feedback", "size", prefs.size);
     g_key_file_set_integer(file, "feedback", "opacity", prefs.opacity);
     g_autofree char *dir = g_path_get_dirname(path);
@@ -503,13 +504,11 @@ static void activate(GtkApplication *app, gpointer data) {
     // Row 5: Feedback style
     GtkWidget *row_style = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
     gtk_container_set_border_width(GTK_CONTAINER(row_style), 9);
-    GtkWidget *style_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_box_pack_start(GTK_BOX(style_text), make_label("提示样式", "row-title"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(style_text), make_label("细边框黑白或绿色立体胶囊", "row-desc"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(row_style), style_text, TRUE, TRUE, 0);
-    const char *style_labels[] = {"简约", "拟物"};
+    gtk_box_pack_start(GTK_BOX(row_style), make_label("提示样式", "row-title"), TRUE, TRUE, 0);
+    const char *style_labels[] = {"简约", "拟物", "Linear", "Vercel", "Discord"};
     GtkWidget *style_track = segments(style_buttons, style_labels, G_N_ELEMENTS(style_labels),
                                       G_CALLBACK(select_style));
+    gtk_style_context_add_class(gtk_widget_get_style_context(style_track), "styles");
     gtk_box_pack_end(GTK_BOX(row_style), style_track, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(card), row_style, FALSE, FALSE, 0);
 
@@ -522,9 +521,9 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_container_set_border_width(GTK_CONTAINER(row_content), 9);
     GtkWidget *content_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_pack_start(GTK_BOX(content_text), make_label("提示内容", "row-title"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(content_text), make_label("文字加对勾，或仅显示对勾", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(content_text), make_label("选择胶囊内显示的内容", "row-desc"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row_content), content_text, TRUE, TRUE, 0);
-    const char *content_labels[] = {"文字和对勾", "仅对勾"};
+    const char *content_labels[] = {"图文", "仅图标", "仅文字"};
     GtkWidget *content_track = segments(content_buttons, content_labels, G_N_ELEMENTS(content_labels),
                                         G_CALLBACK(select_content));
     gtk_box_pack_end(GTK_BOX(row_content), content_track, FALSE, FALSE, 0);
@@ -583,14 +582,17 @@ static void activate(GtkApplication *app, gpointer data) {
     theme_mode = (mode >= 0 && mode <= 2) ? mode : 0;
     int position = g_key_file_get_integer(file, "feedback", "position", NULL);
     prefs.position = (position >= FEEDBACK_RIGHT && position <= FEEDBACK_BELOW) ? position : FEEDBACK_RIGHT;
-    prefs.style = g_key_file_get_integer(file, "feedback", "style", NULL) == FEEDBACK_GLOSSY
-                      ? FEEDBACK_GLOSSY : FEEDBACK_FLAT;
-    g_autoptr(GError) text_error = NULL;
-    gboolean text = g_key_file_get_boolean(file, "feedback", "text", &text_error);
-    if (text_error) {
-        // Older settings stored only the style; keep that original content once, then save it.
-        prefs.content = prefs.style == FEEDBACK_GLOSSY ? FEEDBACK_CHECK_ONLY : FEEDBACK_TEXT_CHECK;
+    int style = g_key_file_get_integer(file, "feedback", "style", NULL);
+    prefs.style = style >= FEEDBACK_FLAT && style <= FEEDBACK_DISCORD ? style : FEEDBACK_FLAT;
+    g_autoptr(GError) content_error = NULL;
+    int content = g_key_file_get_integer(file, "feedback", "content", &content_error);
+    if (!content_error && content >= FEEDBACK_TEXT_CHECK && content <= FEEDBACK_TEXT_ONLY) {
+        prefs.content = content;
     } else {
+        // v0.9 stored a boolean. Earlier releases inferred content from the style.
+        g_autoptr(GError) text_error = NULL;
+        gboolean text = g_key_file_get_boolean(file, "feedback", "text", &text_error);
+        if (text_error) text = prefs.style != FEEDBACK_GLOSSY;
         prefs.content = text ? FEEDBACK_TEXT_CHECK : FEEDBACK_CHECK_ONLY;
     }
     int size = g_key_file_get_integer(file, "feedback", "size", NULL);

@@ -38,20 +38,21 @@ private final class IndicatorPanel: NSPanel {
 }
 
 enum IndicatorStyle: Int {
-  case flat, glossy
+  case flat, glossy, linear, vercel, discord
 }
 
 enum IndicatorContent: Int {
-  case textAndCheck, checkOnly
+  case textAndCheck, checkOnly, textOnly
 
-  /// Both styles share the footprint of their content: 68 × 24 with text, 43 × 24 for a lone
-  /// check. The 9 pt side margins keep the gap to the pointer the same for both.
-  var canvas: NSSize { NSSize(width: (self == .textAndCheck ? 68 : 43) + 18, height: 44) }
+  var canvas: NSSize {
+    switch self {
+    case .textAndCheck: return NSSize(width: 86, height: 44)
+    case .checkOnly: return NSSize(width: 61, height: 44)
+    case .textOnly: return NSSize(width: 74, height: 44)
+    }
+  }
 
-  /// Where the eye finds the middle of the capsule. In "已复制 ✓" the word outweighs the thin
-  /// check, so it sits just right of the word's center (37) and left of the capsule's (43).
-  /// A lone check is centered.
-  var visualCenter: CGFloat { self == .textAndCheck ? 40 : 30.5 }
+  var visualCenter: CGFloat { self == .textAndCheck ? 40 : canvas.width / 2 }
 }
 
 /// Draws the capsule on a flipped canvas. Shared by the indicator and the settings sample.
@@ -121,28 +122,69 @@ struct CapsulePainter {
     path.stroke()
   }
 
-  private func drawFlat(_ rect: NSRect, exit: CGFloat) {
-    let shape = capsule(rect)
-    NSColor.hex(dark ? 0x0a0a0a : 0xffffff).setFill()
-    shape.fill()
-    NSColor.hex(dark ? 0x444444 : 0xd4d4d4).setStroke()
-    shape.lineWidth = pixel
-    shape.stroke()
+  private func drawWord(_ ink: NSColor) {
+    let font = NSFont.systemFont(ofSize: 11.5)
+    let offset = -5 * (1 - progress(18, 130)) + 5 * progress(610, 125)
+    for (i, glyph) in ["已", "复", "制"].enumerated() {
+      let enter = progress(18 + CGFloat(i) * 23, 86)
+      let leave = progress(610 + CGFloat(i) * 20, 67)
+      let color = ink.withAlphaComponent(enter * (1 - leave))
+      let position = NSPoint(x: 20 + CGFloat(i) * 11.5 + offset, y: 14)
+      (glyph as NSString).draw(at: position, withAttributes: [.font: font, .foregroundColor: color])
+    }
+  }
 
-    shape.addClip()
-    let check = NSColor.hex(dark ? 0x00dc82 : 0x008a4e)
-    switch content {
-    case .textAndCheck:
-      let ink = NSColor.hex(dark ? 0xededed : 0x171717)
-      let font = NSFont.systemFont(ofSize: 11.5)
-      let offset = -5 * (1 - progress(18, 130)) + 5 * progress(610, 125)
-      for (i, glyph) in ["已", "复", "制"].enumerated() {
-        let enter = progress(18 + CGFloat(i) * 23, 86)
-        let leave = progress(610 + CGFloat(i) * 20, 67)
-        let color = ink.withAlphaComponent(enter * (1 - leave))
-        let position = NSPoint(x: 20 + CGFloat(i) * 11.5 + offset, y: 14)
-        (glyph as NSString).draw(at: position, withAttributes: [.font: font, .foregroundColor: color])
+  private func drawStyled(_ rect: NSRect, exit: CGFloat) {
+    let ink: NSColor
+    let check: NSColor
+    switch style {
+    case .flat:
+      let shape = capsule(rect)
+      NSColor.hex(dark ? 0x0a0a0a : 0xffffff).setFill()
+      shape.fill()
+      NSColor.hex(dark ? 0x444444 : 0xd4d4d4).setStroke()
+      shape.lineWidth = pixel
+      shape.stroke()
+      shape.addClip()
+      ink = .hex(dark ? 0xededed : 0x171717)
+      check = .hex(dark ? 0x00dc82 : 0x008a4e)
+    case .linear:
+      let radius = rect.height / 3
+      func gradient(_ bounds: NSRect, _ r: CGFloat, _ start: Int, _ end: Int) {
+        let path = NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r)
+        path.addClip()
+        NSGradient(starting: .hex(start), ending: .hex(end))?.draw(in: path, angle: 20)
       }
+      gradient(rect, radius, 0x8dc8c4, 0x424c53)
+      gradient(rect.insetBy(dx: pixel, dy: pixel), radius - pixel, 0x303e43, 0x13171a)
+      ink = .hex(0xf2fafa)
+      check = .hex(0x79eedb)
+    case .vercel:
+      let radius = rect.height / 5
+      let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+      NSColor.hex(dark ? 0xffffff : 0x080808).setFill()
+      shape.fill()
+      shape.addClip()
+      ink = .hex(dark ? 0x101010 : 0xffffff)
+      check = ink
+    case .discord:
+      NSColor.hex(0x005d85).setFill()
+      capsule(rect).fill()
+      var face = rect
+      face.size.height *= 0.92
+      NSColor.hex(0x0084b8).setFill()
+      capsule(face).fill()
+      capsule(rect).addClip()
+      ink = .white
+      check = .white
+    case .glossy:
+      drawGlossy(rect, exit: exit)
+      return
+    }
+    switch content {
+    case .textAndCheck, .textOnly:
+      drawWord(ink)
+      guard content == .textAndCheck else { return }
       textCheck(from: NSPoint(x: 59 + 9 * exit, y: 22), size: 2.5, width: 1.45, color: check)
     case .checkOnly:
       centeredCheck(center: NSPoint(x: rect.midX, y: rect.midY), color: check)
@@ -178,17 +220,9 @@ struct CapsulePainter {
 
     let lip = NSColor.hex(0x1f6347)
     switch content {
-    case .textAndCheck:
-      let forest = NSColor.hex(0x1b4332)
-      let font = NSFont.systemFont(ofSize: 11.5)
-      let offset = -5 * (1 - progress(18, 130)) + 5 * progress(610, 125)
-      for (i, glyph) in ["已", "复", "制"].enumerated() {
-        let enter = progress(18 + CGFloat(i) * 23, 86)
-        let leave = progress(610 + CGFloat(i) * 20, 67)
-        let color = forest.withAlphaComponent(enter * (1 - leave))
-        let position = NSPoint(x: 20 + CGFloat(i) * 11.5 + offset, y: 14)
-        (glyph as NSString).draw(at: position, withAttributes: [.font: font, .foregroundColor: color])
-      }
+    case .textAndCheck, .textOnly:
+      drawWord(.hex(0x1b4332))
+      guard content == .textAndCheck else { return }
       // A soft lip lifts the check off the glass.
       let layers: [(CGFloat, NSColor)] = [
         (0.8, lip.withAlphaComponent(0.16)), (0.4, lip.withAlphaComponent(0.3)),
@@ -220,7 +254,7 @@ struct CapsulePainter {
     let rect = NSRect(x: left, y: 22 - h / 2, width: right - left, height: h)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current?.cgContext.scaleBy(x: size, y: size)
-    if style == .glossy { drawGlossy(rect, exit: exit) } else { drawFlat(rect, exit: exit) }
+    drawStyled(rect, exit: exit)
     NSGraphicsContext.restoreGraphicsState()
   }
 }

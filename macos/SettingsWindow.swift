@@ -62,7 +62,7 @@ enum Preferences {
          let value = IndicatorContent(rawValue: raw) {
         return value
       }
-      let derived: IndicatorContent = style == .flat ? .textAndCheck : .checkOnly
+      let derived: IndicatorContent = style == .glossy ? .checkOnly : .textAndCheck
       defaults.set(derived.rawValue, forKey: contentKey)
       return derived
     }
@@ -289,9 +289,9 @@ final class SettingsWindow: NSWindow {
   private let enabledToggle = FlatSwitch()
   private let positionControl = NSSegmentedControl(labels: ["右侧", "左侧", "上方", "下方"],
                                                    trackingMode: .selectOne, target: nil, action: nil)
-  private let styleControl = NSSegmentedControl(labels: ["简约", "拟物"],
+  private let styleControl = NSSegmentedControl(labels: ["简约", "拟物", "Linear", "Vercel", "Discord"],
                                                 trackingMode: .selectOne, target: nil, action: nil)
-  private let contentControl = NSSegmentedControl(labels: ["文字和对勾", "仅对勾"],
+  private let contentControl = NSSegmentedControl(labels: ["图文", "仅图标", "仅文字"],
                                                   trackingMode: .selectOne, target: nil, action: nil)
   private let sizeSlider = NSSlider(value: 100, minValue: 75, maxValue: 200, target: nil, action: nil)
   private let sizeValue = NSTextField(labelWithString: "100%")
@@ -366,14 +366,8 @@ final class SettingsWindow: NSWindow {
     styleControl.setAccessibilityLabel("提示样式")
     styleControl.target = self
     styleControl.action = #selector(changeStyle(_:))
-    let styleText = NSStackView(views: [
-      label("提示样式", size: 13, weight: .medium),
-      label("简约黑白边框或拟物绿色玻璃", size: 11, color: Palette.dynamic(\.muted))
-    ])
-    styleText.orientation = .vertical
-    styleText.alignment = .leading
-    styleText.spacing = 2
-    let styleRow = NSStackView(views: [styleText, NSView(), styleControl])
+    styleControl.controlSize = .small
+    let styleRow = NSStackView(views: [label("提示样式", size: 13, weight: .medium), NSView(), styleControl])
     styleRow.alignment = .centerY
 
     contentControl.setAccessibilityLabel("提示内容")
@@ -381,7 +375,7 @@ final class SettingsWindow: NSWindow {
     contentControl.action = #selector(changeContent(_:))
     let contentText = NSStackView(views: [
       label("提示内容", size: 13, weight: .medium),
-      label("是否显示「已复制」", size: 11, color: Palette.dynamic(\.muted))
+      label("选择胶囊内显示的内容", size: 11, color: Palette.dynamic(\.muted))
     ])
     contentText.orientation = .vertical
     contentText.alignment = .leading

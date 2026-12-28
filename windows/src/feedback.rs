@@ -1,5 +1,5 @@
 //! Capture the pointer once, so moving it never drags a confirmation across the screen.
-use crate::preferences::{Position, Preferences, Style};
+use crate::preferences::{Content, Position, Preferences, Style};
 use cpui_render::{
     Color, ColorStop, Font, Frame, GradientShape, LineCap, LineJoin, Path, Rect, Snapshot, Stroke,
     StrokeStyle,
@@ -127,12 +127,12 @@ impl Feedback {
             return;
         }
         let time = if frame.animate { ms } else { HOLD };
-        let pose = motion(time, frame.prefs.text);
+        let pose = motion(time, frame.prefs.content);
         let Some(image) = confirmation(
             frame.scale,
             frame.dark,
             frame.prefs.style,
-            frame.prefs.text,
+            frame.prefs.content,
             time,
             &pose,
         ) else {
@@ -208,14 +208,21 @@ impl Drop for Feedback {
     }
 }
 
-fn origin(point: POINT, area: RECT, scale: f32, gap: i32, position: Position, text: bool) -> POINT {
+fn origin(
+    point: POINT,
+    area: RECT,
+    scale: f32,
+    gap: i32,
+    position: Position,
+    content: Content,
+) -> POINT {
     let px = |v: f32| (v * scale).round() as i32;
-    let (w, h) = (px(width(text)), px(HEIGHT));
+    let (w, h) = (px(width(content)), px(HEIGHT));
     let left = point.x - gap - w;
     let right = point.x + gap;
     let above = point.y - gap - h;
     let below = point.y + gap;
-    let (mut x, mut y) = (point.x - px(visual_center(text)), point.y - h / 2);
+    let (mut x, mut y) = (point.x - px(visual_center(content)), point.y - h / 2);
     match position {
         Position::Right => x = if right + w <= area.right { right } else { left },
         Position::Left => x = if left >= area.left { left } else { right },
@@ -246,11 +253,11 @@ struct Motion {
     alpha: u8,
 }
 
-fn motion(ms: u128, text: bool) -> Motion {
+fn motion(ms: u128, content: Content) -> Motion {
     // The leading edge moves first. The trailing edge catches up on exit.
     let open = 1. - (1. - (ms as f32 / 165.).min(1.)).powi(3);
     let exit = progress(ms, EXIT, 170.);
-    let travel = width(text) - 30.;
+    let travel = width(content) - 30.;
     let left = 5. + 4. * open + travel * exit;
     let right = 21. + travel * open + 4. * exit;
     let height = 12. + 12. * open - 12. * exit;
@@ -263,22 +270,20 @@ fn motion(ms: u128, text: bool) -> Motion {
 }
 
 /// Canvas width. Both capsules keep a 9 DIP margin, so the gap to the pointer is the same.
-fn width(text: bool) -> f32 {
-    if text {
-        86.
-    } else {
-        61.
+fn width(content: Content) -> f32 {
+    match content {
+        Content::Both => 86.,
+        Content::Icon => 61.,
+        Content::Text => 74.,
     }
 }
 
-/// Where the eye finds the middle of the capsule. In "已复制 ✓" the word outweighs the thin check,
-/// so it sits just right of the word's center (37) and left of the capsule's (43). A lone check
-/// is centered.
-fn visual_center(text: bool) -> f32 {
-    if text {
+// Only the combined label needs an optical correction for the thin check.
+fn visual_center(content: Content) -> f32 {
+    if content == Content::Both {
         40.
     } else {
-        30.5
+        width(content) / 2.
     }
 }
 
@@ -286,15 +291,15 @@ fn confirmation(
     scale: f32,
     dark: bool,
     style: Style,
-    text: bool,
+    content: Content,
     ms: u128,
     m: &Motion,
 ) -> Option<Snapshot> {
     crate::ui::draw(
-        (width(text) * scale).round() as i32,
+        (width(content) * scale).round() as i32,
         (HEIGHT * scale).round() as i32,
         scale,
-        |frame| paint(frame, m, dark, style, text, ms),
+        |frame| paint(frame, m, dark, style, content, ms),
     )
 }
 
@@ -302,7 +307,7 @@ fn confirmation(
 pub fn sample(frame: &mut Frame<'_>, dark: bool, prefs: Preferences) {
     let dpi = frame.scale();
     let scale = dpi * prefs.size as f32 / 100.;
-    let m = motion(HOLD, prefs.text);
+    let m = motion(HOLD, prefs.content);
     let shift = (
         (20. * dpi - m.body.x * scale).round() as i32,
         (80. * dpi - 22. * scale).round() as i32,
@@ -314,7 +319,7 @@ pub fn sample(frame: &mut Frame<'_>, dark: bool, prefs: Preferences) {
         (114. * dpi) as i32,
     );
     frame.transformed(scale, shift, clip, |frame| {
-        paint(frame, &m, dark, prefs.style, prefs.text, HOLD);
+        paint(frame, &m, dark, prefs.style, prefs.content, HOLD);
     });
 }
 
@@ -347,24 +352,61 @@ fn glossy(frame: &mut Frame<'_>, b: Rect, dark: bool) {
     frame.stroke_rounded(rim, rim.h / 2., line, white.alpha(0.3), inside);
 }
 
-fn paint(frame: &mut Frame<'_>, m: &Motion, dark: bool, style: Style, text: bool, ms: u128) {
+fn paint(frame: &mut Frame<'_>, m: &Motion, dark: bool, style: Style, content: Content, ms: u128) {
     let b = m.body;
     let border = 1. / frame.scale();
     let inside = b.inset(border, border);
-    let (ink, check) = if style == Style::Glossy {
-        glossy(frame, b, dark);
-        (0x103e2d, 0xf6fcf8)
-    } else {
-        let (fill, edge, ink, check) = if dark {
-            (0x0a0a0a, 0x444444, 0xededed, 0x00dc82)
-        } else {
-            (0xffffff, 0xd4d4d4, 0x171717, 0x008a4e)
-        };
-        frame.rounded(b, b.h / 2., Color::hex(edge));
-        frame.rounded(inside, inside.h / 2., Color::hex(fill));
-        (ink, check)
+    let (ink, check) = match style {
+        Style::Flat => {
+            let (fill, edge, ink, check) = if dark {
+                (0x0a0a0a, 0x444444, 0xededed, 0x00dc82)
+            } else {
+                (0xffffff, 0xd4d4d4, 0x171717, 0x008a4e)
+            };
+            frame.rounded(b, b.h / 2., Color::hex(edge));
+            frame.rounded(inside, inside.h / 2., Color::hex(fill));
+            (ink, check)
+        }
+        Style::Glossy => {
+            glossy(frame, b, dark);
+            (0x103e2d, 0xf6fcf8)
+        }
+        Style::Linear => {
+            let radius = b.h / 3.;
+            let ramp = |a, b| {
+                [
+                    ColorStop::new(Color::hex(a), 0.),
+                    ColorStop::new(Color::hex(b), 1.),
+                ]
+            };
+            let direction = GradientShape::Linear(110.);
+            frame.fill_gradient(b, radius, direction, &ramp(0x8dc8c4, 0x424c53), b);
+            frame.fill_gradient(
+                inside,
+                radius - border,
+                direction,
+                &ramp(0x303e43, 0x13171a),
+                inside,
+            );
+            (0xf2fafa, 0x79eedb)
+        }
+        Style::Vercel => {
+            let (fill, ink) = if dark {
+                (0xffffff, 0x101010)
+            } else {
+                (0x080808, 0xffffff)
+            };
+            frame.rounded(b, b.h / 5., Color::hex(fill));
+            (ink, ink)
+        }
+        Style::Discord => {
+            frame.rounded(b, b.h / 2., Color::hex(0x005d85));
+            let face = Rect::new(b.x, b.y, b.w, b.h * 0.92);
+            frame.rounded(face, face.h / 2., Color::hex(0x0084b8));
+            (0xffffff, 0xffffff)
+        }
     };
-    if !text {
+    if content == Content::Icon {
         if m.check <= 0. {
             return;
         }
@@ -399,7 +441,8 @@ fn paint(frame: &mut Frame<'_>, m: &Motion, dark: bool, style: Style, text: bool
     // Move the word as one run; only opacity is staggered, preserving spacing.
     let dx = -5. * (1. - progress(ms, 18, 130.)) + 5. * progress(ms, EXIT, 125.);
     let word = frame.measure(font, "已复制");
-    let mut x = (width(true) - word - 12.) / 2.;
+    let check_space = if content == Content::Both { 12. } else { 0. };
+    let mut x = (width(content) - word - check_space) / 2.;
     for (i, glyph) in ["已", "复", "制"].iter().enumerate() {
         let enter = progress(ms, 18 + i as u128 * 23, 86.);
         let leave = progress(ms, EXIT + i as u128 * 20, 67.);
@@ -411,7 +454,7 @@ fn paint(frame: &mut Frame<'_>, m: &Motion, dark: bool, style: Style, text: bool
         x += frame.measure(font, glyph);
     }
     // Carry the check forward as the capsule slips away to the right.
-    if m.check > 0. {
+    if content == Content::Both && m.check > 0. {
         x += 4.5 + 9. * m.exit;
         let a = (m.check * 3.).min(1.);
         let b = ((m.check * 3. - 1.) / 2.).max(0.);
@@ -566,7 +609,7 @@ unsafe fn pointer_position(prefs: Preferences) -> Option<(POINT, f32, u32)> {
             scale,
             gap,
             position,
-            prefs.text,
+            prefs.content,
         ),
         scale,
         hz,
@@ -699,11 +742,16 @@ mod tests {
             right: 0,
             bottom: 1080,
         };
-        for (scale, text) in [(1., true), (1.25, false), (2., true), (2., false)] {
-            let w = (width(text) * scale).round() as i32;
+        for (scale, content) in [
+            (1., Content::Both),
+            (1.25, Content::Icon),
+            (2., Content::Text),
+            (2., Content::Icon),
+        ] {
+            let w = (width(content) * scale).round() as i32;
             let h = (HEIGHT * scale).round() as i32;
             let gap = (20. * scale).round() as i32;
-            let center = (visual_center(text) * scale).round() as i32;
+            let center = (visual_center(content) * scale).round() as i32;
             let (x, y) = (-500, 400);
             for (position, expected) in [
                 (Position::Right, (x + gap, y - h / 2)),
@@ -711,10 +759,10 @@ mod tests {
                 (Position::Above, (x - center, y - gap - h)),
                 (Position::Below, (x - center, y + gap)),
             ] {
-                let at = origin(POINT { x, y }, area, scale, gap, position, text);
+                let at = origin(POINT { x, y }, area, scale, gap, position, content);
                 assert_eq!((at.x, at.y), expected);
                 for (x, y) in [(-1, 0), (-1920, 1079), (-1, 1079), (-1920, 0)] {
-                    let at = origin(POINT { x, y }, area, scale, gap, position, text);
+                    let at = origin(POINT { x, y }, area, scale, gap, position, content);
                     assert!(at.x >= area.left && at.x + w <= area.right);
                     assert!(at.y >= area.top && at.y + h <= area.bottom);
                     match position {
@@ -732,37 +780,44 @@ mod tests {
 
     #[test]
     fn capsule_moves_right_and_pauses_for_reading() {
-        for (text, w) in [(true, 68.), (false, 43.)] {
-            assert_eq!(motion(0, text).alpha, 0);
-            assert_eq!(motion(95, text).check, 0.);
-            assert_eq!(motion(HOLD, text).check, 1.);
-            assert_eq!(motion(HOLD, text).body, Rect::new(9., 10., w, 24.));
-            assert_eq!(motion(HOLD, text).alpha, 255);
-            assert_eq!(motion(HOLD, text).body, motion(EXIT, text).body);
-            let mut last = motion(0, text).body;
+        for (content, w) in [
+            (Content::Both, 68.),
+            (Content::Icon, 43.),
+            (Content::Text, 56.),
+        ] {
+            assert_eq!(motion(0, content).alpha, 0);
+            assert_eq!(motion(95, content).check, 0.);
+            assert_eq!(motion(HOLD, content).check, 1.);
+            assert_eq!(motion(HOLD, content).body, Rect::new(9., 10., w, 24.));
+            assert_eq!(motion(HOLD, content).alpha, 255);
+            assert_eq!(motion(HOLD, content).body, motion(EXIT, content).body);
+            let mut last = motion(0, content).body;
             for ms in 1..=LIFETIME {
-                let b = motion(ms, text).body;
+                let b = motion(ms, content).body;
                 assert!(b.x >= last.x && b.x + b.w >= last.x + last.w - 0.001);
                 assert!((b.y + b.h / 2. - 22.).abs() < 0.001);
                 last = b;
             }
-            assert_eq!(motion(LIFETIME, text).alpha, 0);
+            assert_eq!(motion(LIFETIME, content).alpha, 0);
         }
     }
 
     #[test]
     fn animation_fits_canvas_at_multiple_scales() {
         for scale in [0.75, 1., 1.25, 1.5, 2.] {
-            for text in [false, true] {
+            for content in [Content::Icon, Content::Both, Content::Text] {
                 for (dark, style) in [
                     (false, Style::Flat),
                     (true, Style::Flat),
                     (false, Style::Glossy),
                     (true, Style::Glossy),
+                    (false, Style::Linear),
+                    (true, Style::Vercel),
+                    (false, Style::Discord),
                 ] {
                     for ms in (0..LIFETIME).step_by(20) {
-                        let pose = motion(ms, text);
-                        let image = confirmation(scale, dark, style, text, ms, &pose).unwrap();
+                        let pose = motion(ms, content);
+                        let image = confirmation(scale, dark, style, content, ms, &pose).unwrap();
                         let width = image.width as usize;
                         assert!(image
                             .pixels
@@ -789,8 +844,15 @@ mod tests {
     #[test]
     fn visual_center_matches_the_drawn_ink() {
         let scale = 4.;
-        let image =
-            confirmation(scale, false, Style::Flat, true, HOLD, &motion(HOLD, true)).unwrap();
+        let image = confirmation(
+            scale,
+            false,
+            Style::Flat,
+            Content::Both,
+            HOLD,
+            &motion(HOLD, Content::Both),
+        )
+        .unwrap();
         let (mut sum, mut mass) = (0., 0.);
         for (i, pixel) in image.pixels.iter().enumerate() {
             let (x, y) = (i % image.width as usize, i / image.width as usize);
@@ -804,6 +866,9 @@ mod tests {
             }
         }
         let center = sum / mass;
-        assert!((center - visual_center(true)).abs() < 1.5, "{center}");
+        assert!(
+            (center - visual_center(Content::Both)).abs() < 1.5,
+            "{center}"
+        );
     }
 }

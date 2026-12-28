@@ -11,12 +11,16 @@ typedef enum {
 
 typedef enum {
     FEEDBACK_FLAT,
-    FEEDBACK_GLOSSY
+    FEEDBACK_GLOSSY,
+    FEEDBACK_LINEAR,
+    FEEDBACK_VERCEL,
+    FEEDBACK_DISCORD
 } FeedbackStyle;
 
 typedef enum {
     FEEDBACK_TEXT_CHECK,
-    FEEDBACK_CHECK_ONLY
+    FEEDBACK_CHECK_ONLY,
+    FEEDBACK_TEXT_ONLY
 } FeedbackContent;
 
 typedef struct {

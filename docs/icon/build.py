@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the platform icons from icon.png and icon-small.svg. Needs PyGObject and librsvg's pixbuf loader."""
+"""Regenerate the platform icons from icon.svg. Needs PyGObject and librsvg's pixbuf loader."""
 import struct
 from pathlib import Path
 
@@ -12,10 +12,15 @@ repo = here.parent.parent
 
 
 def png(size):
-    source = here / ("icon-small.svg" if size <= 32 else "icon.png")
-    image = GdkPixbuf.Pixbuf.new_from_file_at_size(str(source), size, size)
+    source = here / "icon.svg"
+    render_size = max(size, 128)
+    image = GdkPixbuf.Pixbuf.new_from_file_at_size(str(source), render_size, render_size)
+    if size < render_size:
+        image = image.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
     return bytes(image.save_to_bufferv("png", [], [])[1])
 
+
+(here / "icon.png").write_bytes(png(1024))
 
 for size in (16, 22, 24, 32, 48, 64, 128, 256, 512):
     name = "copyglow" if size == 512 else f"icons/{size}/copyglow"
