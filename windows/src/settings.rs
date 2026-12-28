@@ -1,4 +1,4 @@
-use crate::preferences::{Preferences, Theme};
+use crate::preferences::{Position, Preferences, Theme};
 use cpui_render::{Color, Font, FontWeight, Frame, Rect, Stroke};
 use std::{
     mem::size_of,
@@ -21,25 +21,32 @@ pub const TOGGLE: i32 = 11;
 pub const AUTOSTART: i32 = 12;
 pub const SYSTEM: i32 = 13;
 const LIGHT: i32 = 14;
-pub const DARK: i32 = 15;
+const DARK: i32 = 15;
+const RIGHT: i32 = 16;
+const LEFT: i32 = 17;
+const ABOVE: i32 = 18;
+pub const BELOW: i32 = 19;
 
-const LABELS: [&str; 6] = [
+const LABELS: [&str; 10] = [
     "预览提示",
     "启用复制提示",
     "开机自动启动",
     "自动",
     "浅色",
     "深色",
+    "右侧",
+    "左侧",
+    "上方",
+    "下方",
 ];
 
 // Client coordinates in DIPs.
 const WIDTH: i32 = 424;
-const HEIGHT: i32 = 326;
-const HERO: [i32; 4] = [20, 18, 404, 102];
-const CARD: [i32; 4] = [20, 114, 404, 288];
+const HEIGHT: i32 = 384;
+const CARD: [i32; 4] = [20, 114, 404, 346];
 const TRACK: [i32; 4] = [226, 244, 390, 274];
-const CONTROLS: [(i32, u32, [i32; 4]); 6] = [
-    (PREVIEW, WS_GROUP | WS_TABSTOP, [310, 45, 388, 75]),
+const CONTROLS: [(i32, u32, [i32; 4]); 10] = [
+    (PREVIEW, WS_GROUP | WS_TABSTOP, [326, 43, 404, 73]),
     (
         TOGGLE,
         WS_GROUP | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
@@ -57,6 +64,14 @@ const CONTROLS: [(i32, u32, [i32; 4]); 6] = [
     ),
     (LIGHT, BS_AUTORADIOBUTTON as u32, [282, 247, 335, 271]),
     (DARK, BS_AUTORADIOBUTTON as u32, [335, 247, 387, 271]),
+    (
+        RIGHT,
+        WS_GROUP | BS_AUTORADIOBUTTON as u32,
+        [195, 305, 243, 329],
+    ),
+    (LEFT, BS_AUTORADIOBUTTON as u32, [243, 305, 291, 329]),
+    (ABOVE, BS_AUTORADIOBUTTON as u32, [291, 305, 339, 329]),
+    (BELOW, BS_AUTORADIOBUTTON as u32, [339, 305, 387, 329]),
 ];
 
 #[derive(Clone, Copy)]
@@ -123,7 +138,7 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences, autostart: bool) {
     let scale = Scale(GetDpiForWindow(hwnd) as i32);
     for (id, style, bounds) in CONTROLS {
         let r = scale.rect(bounds);
-        let checked = id == SYSTEM + prefs.theme as i32;
+        let checked = id == SYSTEM + prefs.theme as i32 || id == RIGHT + prefs.position as i32;
         let label = wide(LABELS[(id - PREVIEW) as usize]);
         let button = CreateWindowExW(
             0,
@@ -172,6 +187,15 @@ pub unsafe fn read(hwnd: HWND) -> Preferences {
     let checked = |id| SendDlgItemMessageW(hwnd, id, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
     Preferences {
         enabled: checked(TOGGLE),
+        position: if checked(LEFT) {
+            Position::Left
+        } else if checked(ABOVE) {
+            Position::Above
+        } else if checked(BELOW) {
+            Position::Below
+        } else {
+            Position::Right
+        },
         theme: if checked(DARK) {
             Theme::Dark
         } else if checked(LIGHT) {
@@ -240,12 +264,12 @@ fn mix(a: u32, b: u32, amount: f32) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
+/// Monochrome surfaces with hairline borders. Green only ever means "live" or "copied".
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
     bg: u32,
     card: u32,
-    card_hover: u32,
     border: u32,
     divider: u32,
     track: u32,
@@ -255,15 +279,13 @@ pub struct Palette {
     muted: u32,
     subtle: u32,
     accent: u32,
+    accent_hover: u32,
+    on_accent: u32,
+    focus: u32,
     live: u32,
-    pill_bg: u32,
     switch_off: u32,
-    hero: u32,
-    hero_edge: u32,
-    capsule: u32,
-    capsule_edge: u32,
-    ink: u32,
-    check: u32,
+    switch_hover: u32,
+    knob_off: u32,
 }
 
 impl Palette {
@@ -271,52 +293,46 @@ impl Palette {
         if dark {
             Self {
                 dark: true,
-                bg: 0x0f1411,
-                card: 0x161d19,
-                card_hover: 0x1d2621,
-                border: 0x26312b,
-                divider: 0x1f2923,
-                track: 0x111814,
-                seg_active: 0x26342d,
-                seg_border: 0x3a4d43,
-                text: 0xedf4ee,
-                muted: 0x8fa197,
-                subtle: 0x5f7067,
-                accent: 0x5e9f80,
-                live: 0x7fcb9f,
-                pill_bg: 0x1a2420,
-                switch_off: 0x2d3932,
-                hero: 0x1e3028,
-                hero_edge: 0x2e4238,
-                capsule: 0x283a32,
-                capsule_edge: 0x4a5f54,
-                ink: 0xeff5f0,
-                check: 0xa9d8bc,
+                bg: 0x000000,
+                card: 0x0a0a0a,
+                border: 0x333333,
+                divider: 0x242424,
+                track: 0x000000,
+                seg_active: 0x262626,
+                seg_border: 0x444444,
+                text: 0xededed,
+                muted: 0xa1a1a1,
+                subtle: 0x666666,
+                accent: 0xffffff,
+                accent_hover: 0xcccccc,
+                on_accent: 0x000000,
+                focus: 0x0070f3,
+                live: 0x00dc82,
+                switch_off: 0x333333,
+                switch_hover: 0x444444,
+                knob_off: 0xa1a1a1,
             }
         } else {
             Self {
                 dark: false,
-                bg: 0xf4f8f3,
+                bg: 0xfafafa,
                 card: 0xffffff,
-                card_hover: 0xf3f8f2,
-                border: 0xdbe6db,
-                divider: 0xe8f0e8,
-                track: 0xeaf2ea,
+                border: 0xeaeaea,
+                divider: 0xeaeaea,
+                track: 0xfafafa,
                 seg_active: 0xffffff,
-                seg_border: 0xc5d8c8,
-                text: 0x22352d,
-                muted: 0x566b60,
-                subtle: 0x9db0a4,
-                accent: 0x4f8a70,
-                live: 0x5fae84,
-                pill_bg: 0xf3f9f0,
-                switch_off: 0xc3d2c7,
-                hero: 0xdcede0,
-                hero_edge: 0xc6ddcf,
-                capsule: 0xedf7ee,
-                capsule_edge: 0xb9d3c3,
-                ink: 0x36493f,
-                check: 0x4a8468,
+                seg_border: 0xd4d4d4,
+                text: 0x171717,
+                muted: 0x666666,
+                subtle: 0xa1a1a1,
+                accent: 0x171717,
+                accent_hover: 0x383838,
+                on_accent: 0xffffff,
+                focus: 0x0070f3,
+                live: 0x008a4e,
+                switch_off: 0xc9c9c9,
+                switch_hover: 0xb3b3b3,
+                knob_off: 0xffffff,
             }
         }
     }
@@ -382,40 +398,39 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str)
     let normal = Font::ui(11.);
     let medium = Font::ui(13.).weight(FontWeight::MEDIUM);
     frame.rect(frame.bounds(), Color::hex(c.bg));
-    panel(frame, rect(HERO), 12., c.hero, c.hero_edge);
     label(
         frame,
-        rect([36, 28, 126, 54]),
+        rect([20, 28, 110, 54]),
         "CopyGlow",
-        Font::ui(17.).bold(),
+        Font::ui(17.).weight(FontWeight::SEMIBOLD),
         c.text,
         false,
     );
-    frame.rounded(rect([126, 31, 188, 51]), 10., Color::hex(c.pill_bg));
+    panel(frame, rect([108, 31, 172, 51]), 10., c.card, c.border);
     frame.rounded(
-        rect([135, 38, 141, 44]),
+        rect([118, 38, 124, 44]),
         3.,
         Color::hex(if enabled { c.live } else { c.subtle }),
     );
     label(
         frame,
-        rect([145, 31, 186, 51]),
+        rect([129, 31, 170, 51]),
         if enabled { "运行中" } else { "已暂停" },
         normal,
         c.muted,
         false,
     );
     // A still of the feedback capsule.
-    let sample = rect([36, 64, 104, 88]);
-    panel(frame, sample, 12., c.capsule, c.capsule_edge);
+    let sample = rect([20, 64, 88, 88]);
+    panel(frame, sample, 12., c.card, c.seg_border);
     let font = Font::ui(11.5);
-    let x = 70. - (frame.measure(font, "已复制") + 12.) / 2.;
+    let x = 54. - (frame.measure(font, "已复制") + 12.) / 2.;
     label(
         frame,
-        Rect::new(x, 64., 104. - x, 24.),
+        Rect::new(x, 64., 88. - x, 24.),
         "已复制",
         font,
-        c.ink,
+        c.text,
         false,
     );
     let x = x + frame.measure(font, "已复制") + 4.5;
@@ -425,12 +440,13 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str)
             Stroke::Line(x + 2.5, 78.5, x + 7.5, 73.),
         ],
         1.45,
-        Color::hex(c.check),
+        Color::hex(c.live),
         sample,
     );
-    panel(frame, rect(CARD), 12., c.card, c.border);
+    panel(frame, rect(CARD), 8., c.card, c.border);
     frame.rect(rect([34, 172, 390, 173]), Color::hex(c.divider));
     frame.rect(rect([34, 230, 390, 231]), Color::hex(c.divider));
+    frame.rect(rect([34, 288, 390, 289]), Color::hex(c.divider));
     label(
         frame,
         rect([34, 239, 210, 259]),
@@ -447,10 +463,27 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str)
         c.muted,
         false,
     );
-    panel(frame, rect(TRACK), 8., c.track, c.border);
+    panel(frame, rect(TRACK), 6., c.track, c.border);
     label(
         frame,
-        rect([22, 298, 404, 316]),
+        rect([34, 297, 184, 317]),
+        "提示位置",
+        medium,
+        c.text,
+        false,
+    );
+    label(
+        frame,
+        rect([34, 317, 184, 335]),
+        "相对于鼠标指针",
+        normal,
+        c.muted,
+        false,
+    );
+    panel(frame, rect([192, 302, 390, 332]), 6., c.track, c.border);
+    label(
+        frame,
+        rect([20, 356, 404, 374]),
         status,
         normal,
         c.muted,
@@ -472,7 +505,7 @@ pub unsafe fn paint(hwnd: HWND, c: Palette, enabled: bool, status: &str) {
 pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
     let header = &*(lp as *const NMHDR);
     let id = header.idFrom as i32;
-    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=DARK).contains(&id) {
+    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=BELOW).contains(&id) {
         return 0;
     }
     let draw = &*(lp as *const NMCUSTOMDRAW);
@@ -498,8 +531,8 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
             if id == TOGGLE {
                 // The first row overlaps the card's rounded top corners.
                 frame.rect(bounds, Color::hex(c.bg));
-                let card = Rect::new(-2., -2., 384., 174.);
-                panel(frame, card, 12., c.card, c.border);
+                let card = Rect::new(-2., -2., 384., 232.);
+                panel(frame, card, 8., c.card, c.border);
             }
             label(
                 frame,
@@ -517,40 +550,38 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
                 c.muted,
                 false,
             );
-            let mut color = if checked { c.accent } else { c.switch_off };
-            if hot || down {
-                color = mix(color, c.text, 0.12);
-            }
+            let color = match (checked, hot || down) {
+                (true, false) => c.accent,
+                (true, true) => c.accent_hover,
+                (false, false) => c.switch_off,
+                (false, true) => c.switch_hover,
+            };
             if focus {
-                frame.rounded(rect([327, 14, 371, 40]), 13., Color::hex(c.accent));
+                frame.rounded(rect([327, 14, 371, 40]), 13., Color::hex(c.focus));
                 frame.rounded(rect([329, 16, 369, 38]), 11., Color::hex(c.card));
             }
             frame.rounded(rect([330, 17, 368, 37]), 10., Color::hex(color));
             frame.rounded(
                 Rect::new(if checked { 350. } else { 332. }, 19., 16., 16.),
                 8.,
-                Color::hex(0xffffff),
+                Color::hex(if checked { c.on_accent } else { c.knob_off }),
             );
         } else if id == PREVIEW {
-            frame.rect(bounds, Color::hex(c.hero));
-            let bg = if down {
-                c.track
-            } else if hot {
-                c.card_hover
+            frame.rect(bounds, Color::hex(c.bg));
+            let fill = if down || hot {
+                c.accent_hover
             } else {
-                c.card
-            };
-            let edge = if focus || down || hot {
                 c.accent
-            } else {
-                c.seg_border
             };
-            panel(frame, bounds, 8., bg, edge);
             if focus {
-                let inner = Rect::new(1., 1., bounds.w - 2., bounds.h - 2.);
-                panel(frame, inner, 7., bg, edge);
+                // A gap keeps the ring legible against the solid button.
+                panel(frame, bounds, 6., c.bg, c.focus);
+                let inner = Rect::new(3., 3., bounds.w - 6., bounds.h - 6.);
+                frame.rounded(inner, 4., Color::hex(fill));
+            } else {
+                frame.rounded(bounds, 6., Color::hex(fill));
             }
-            label(frame, bounds, title, medium, c.text, true);
+            label(frame, bounds, title, medium, c.on_accent, true);
         } else {
             frame.rect(bounds, Color::hex(c.track));
             let bg = if checked {
@@ -561,13 +592,13 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
                 c.track
             };
             let edge = if focus {
-                c.accent
+                c.focus
             } else if checked {
                 c.seg_border
             } else {
                 bg
             };
-            panel(frame, bounds, 5., bg, edge);
+            panel(frame, bounds, 4., bg, edge);
             let font = if checked {
                 Font::ui(12.).weight(FontWeight::SEMIBOLD)
             } else {

@@ -2,19 +2,20 @@
   <title>CopyGlow · 浅色和深色胶囊提示，放大两倍</title>
   <style>
     .feedback { font: 23px system-ui,sans-serif }
+    .check { stroke: var(--check) }
   </style>
   <defs>
     <path id="pointer" d="M0 0V30L8 23L14 36L19 33L13 21L25 20Z" stroke-width="2" stroke-linejoin="round"/>
     <g id="message" class="feedback">
       <rect x="-67.5" y="-23.5" width="135" height="47" rx="23.5"/>
       <text x="-46" y="8" fill="currentColor" stroke="none">已复制</text>
-      <path d="M31 0l5 5 10 -11" stroke="currentColor" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M31 0l5 5 10 -11" class="check" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
     </g>
   </defs>
-  <rect width="374" height="144" rx="12" fill="#eceef1"/>
-  <rect x="386" width="374" height="144" rx="12" fill="#15161a"/>
+  <rect width="374" height="144" rx="12" fill="#fafafa"/>
+  <rect x="386" width="374" height="144" rx="12" fill="#000"/>
   <use href="#pointer" x="107" y="91" fill="#222" stroke="#fff"/>
   <use href="#pointer" x="493" y="91" fill="#eee" stroke="#000"/>
-  <use href="#message" x="199" y="44" color="#36493f" fill="#edf7ee" stroke="#b9d3c3"/>
-  <use href="#message" x="585" y="44" color="#eff5f0" fill="#283a32" stroke="#4a5f54"/>
+  <use href="#message" x="199" y="44" style="--check:#008a4e" color="#171717" fill="#fff" stroke="#d4d4d4"/>
+  <use href="#message" x="585" y="44" style="--check:#00dc82" color="#ededed" fill="#0a0a0a" stroke="#444"/>
 </svg>

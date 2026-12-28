@@ -33,6 +33,10 @@ static double progress(double ms, double start, double duration) {
     return t * t * (3 - 2 * t);
 }
 
+static void set_color(cairo_t *cr, unsigned rgb, double alpha) {
+    cairo_set_source_rgba(cr, (rgb >> 16 & 255) / 255.0, (rgb >> 8 & 255) / 255.0, (rgb & 255) / 255.0, alpha);
+}
+
 static void capsule(cairo_t *cr, double x, double y, double width, double height) {
     double radius = height / 2, dx = width / 2 - radius;
     cairo_new_sub_path(cr);
@@ -54,13 +58,11 @@ static void draw_frame(double ms) {
     cairo_scale(cr, scale, scale);
     cairo_push_group(cr);
     capsule(cr, cx, y, w, h);
-    if (prefs->dark) cairo_set_source_rgb(cr, 0.290, 0.373, 0.329);
-    else cairo_set_source_rgb(cr, 0.725, 0.827, 0.765);
+    set_color(cr, prefs->dark ? 0x444444 : 0xD4D4D4, 1);
     cairo_fill(cr);
     double border = 2.0 / scale;
     capsule(cr, cx, y, w - border, h - border);
-    if (prefs->dark) cairo_set_source_rgb(cr, 0.157, 0.227, 0.196);
-    else cairo_set_source_rgb(cr, 0.929, 0.969, 0.933);
+    set_color(cr, prefs->dark ? 0x0A0A0A : 0xFFFFFF, 1);
     cairo_fill_preserve(cr);
     cairo_save(cr);
     cairo_clip(cr);
@@ -72,15 +74,13 @@ static void draw_frame(double ms) {
     int tw, th;
     pango_layout_get_pixel_size(layout, &tw, &th);
     double left = (label_width - tw - 12) / 2.0;
-    const double dark_ink[] = {0.937, 0.961, 0.941}, light_ink[] = {0.212, 0.286, 0.247};
-    const double *ink = prefs->dark ? dark_ink : light_ink;
     double offset = -5 * (1 - progress(ms, 18, 130)) + 5 * progress(ms, 610, 125);
     const char *glyphs[] = {"已", "复", "制"};
     for (int i = 0; i < 3; ++i) {
         double enter = progress(ms, 18 + 23 * i, 86);
         double leave = progress(ms, 610 + 20 * i, 67);
         pango_layout_set_text(layout, glyphs[i], -1);
-        cairo_set_source_rgba(cr, ink[0], ink[1], ink[2], enter * (1 - leave));
+        set_color(cr, prefs->dark ? 0xEDEDED : 0x171717, enter * (1 - leave));
         cairo_move_to(cr, left + i * tw / 3.0 + offset, y - th / 2.0);
         pango_cairo_show_layout(cr, layout);
     }
@@ -88,8 +88,7 @@ static void draw_frame(double ms) {
     g_object_unref(layout);
     double x = left + tw + 4.5 + 9 * exit;
     double pen = 3 * progress(ms, 95, 105);
-    if (prefs->dark) cairo_set_source_rgb(cr, 0.663, 0.847, 0.737);
-    else cairo_set_source_rgb(cr, 0.290, 0.518, 0.408);
+    set_color(cr, prefs->dark ? 0x00DC82 : 0x008A4E, 1);
     cairo_set_line_width(cr, 1.3);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
@@ -121,11 +120,24 @@ static gboolean place(void) {
         }
     }
     int w = label_width * scale, h = label_height * scale;
-    int gap = 4 * scale;
-    int px = x + gap + w <= left + width ? x + gap : x - gap - w;
-    int py = y - gap - h >= top ? y - gap - h : y + gap;
-    px = CLAMP(px, left, left + width - w);
-    py = CLAMP(py, top, top + height - h);
+    int gap = 20 * scale;
+    int px = x - w / 2, py = y - h / 2;
+    switch (prefs->position) {
+    case FEEDBACK_RIGHT:
+        px = x + gap + w <= left + width ? x + gap : x - gap - w;
+        break;
+    case FEEDBACK_LEFT:
+        px = x - gap - w >= left ? x - gap - w : x + gap;
+        break;
+    case FEEDBACK_ABOVE:
+        py = y - gap - h >= top ? y - gap - h : y + gap;
+        break;
+    case FEEDBACK_BELOW:
+        py = y + gap + h <= top + height ? y + gap : y - gap - h;
+        break;
+    }
+    px = CLAMP(px, left, left + MAX(0, width - w));
+    py = CLAMP(py, top, top + MAX(0, height - h));
     XMoveWindow(display, hud, px, py);
     return TRUE;
 }

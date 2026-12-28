@@ -9,6 +9,29 @@ extension NSColor {
   }
 }
 
+enum IndicatorPosition: Int {
+  case right, left, above, below
+
+  func origin(for mouse: NSPoint, size: NSSize, in area: NSRect) -> NSPoint {
+    let gap: CGFloat = 20
+    let right = mouse.x + gap
+    let left = mouse.x - gap - size.width
+    // AppKit screen coordinates increase upward.
+    let above = mouse.y + gap
+    let below = mouse.y - gap - size.height
+    var x = mouse.x - size.width / 2
+    var y = mouse.y - size.height / 2
+    switch self {
+    case .right: x = right + size.width <= area.maxX ? right : left
+    case .left: x = left >= area.minX ? left : right
+    case .above: y = above + size.height <= area.maxY ? above : below
+    case .below: y = below >= area.minY ? below : above
+    }
+    return NSPoint(x: max(area.minX, min(x.rounded(), area.maxX - size.width)),
+                   y: max(area.minY, min(y.rounded(), area.maxY - size.height)))
+  }
+}
+
 private final class IndicatorPanel: NSPanel {
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
@@ -35,10 +58,10 @@ private final class ConfirmationView: NSView {
     let h = 12 + 12 * (open - exit)
     let rect = NSRect(x: x, y: 22 - h / 2, width: w, height: h)
     let shape = NSBezierPath(roundedRect: rect, xRadius: h / 2, yRadius: h / 2)
-    let ink = NSColor.hex(dark ? 0xeff5f0 : 0x36493f)
-    NSColor.hex(dark ? 0x283a32 : 0xedf7ee).setFill()
+    let ink = NSColor.hex(dark ? 0xededed : 0x171717)
+    NSColor.hex(dark ? 0x0a0a0a : 0xffffff).setFill()
     shape.fill()
-    NSColor.hex(dark ? 0x4a5f54 : 0xb9d3c3).setStroke()
+    NSColor.hex(dark ? 0x444444 : 0xd4d4d4).setStroke()
     shape.lineWidth = 1 / (window?.backingScaleFactor ?? 1)
     shape.stroke()
     NSGraphicsContext.saveGraphicsState()
@@ -61,7 +84,7 @@ private final class ConfirmationView: NSView {
       path.lineWidth = 1.45
       path.lineCapStyle = .round
       path.lineJoinStyle = .round
-      NSColor.hex(dark ? 0xa9d8bc : 0x4a8468).setStroke()
+      NSColor.hex(dark ? 0x00dc82 : 0x008a4e).setStroke()
       path.stroke()
     }
     NSGraphicsContext.restoreGraphicsState()
@@ -95,11 +118,8 @@ final class CopyIndicator: NSObject {
   func show() {
     dismiss()
     let mouse = NSEvent.mouseLocation
-    guard let area = NSScreen.screens.first(where: { $0.frame.contains(mouse) })?.frame else { return }
-    let size = panel.frame.size
-    let x = mouse.x + size.width + 4 <= area.maxX ? mouse.x + 4 : mouse.x - 4 - size.width
-    let y = mouse.y + size.height + 4 <= area.maxY ? mouse.y + 4 : mouse.y - 4 - size.height
-    panel.setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
+    guard let area = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })?.frame else { return }
+    panel.setFrameOrigin(Preferences.position.origin(for: mouse, size: panel.frame.size, in: area))
     view.dark = panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     start = CACurrentMediaTime()

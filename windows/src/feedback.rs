@@ -1,4 +1,5 @@
 //! Capture the pointer once, so moving it never drags a confirmation across the screen.
+use crate::preferences::Position;
 use cpui_render::{Color, Font, Rect, Snapshot, Stroke};
 use std::{
     cell::Cell,
@@ -62,7 +63,7 @@ impl Feedback {
         Self(hwnd)
     }
 
-    pub fn show(&self, dark: bool) {
+    pub fn show(&self, dark: bool, position: Position) {
         if self.0.is_null() {
             return;
         }
@@ -75,7 +76,7 @@ impl Feedback {
                 0,
             );
             self.dismiss();
-            let Some((at, scale)) = pointer_position() else {
+            let Some((at, scale)) = pointer_position(position) else {
                 return;
             };
             FRAME.set(Some(Frame {
@@ -120,19 +121,26 @@ unsafe fn hide(hwnd: HWND) {
     ShowWindow(hwnd, SW_HIDE);
 }
 
-fn origin(point: POINT, area: RECT, scale: f32) -> POINT {
+fn origin(point: POINT, area: RECT, scale: f32, position: Position) -> POINT {
     let px = |v: f32| (v * scale).round() as i32;
-    let (w, h, gap) = (px(WIDTH), px(HEIGHT), px(4.));
-    let x = if point.x + gap + w <= area.right {
-        point.x + gap
-    } else {
-        point.x - gap - w
-    };
-    let y = if point.y - gap - h >= area.top {
-        point.y - gap - h
-    } else {
-        point.y + gap
-    };
+    let (w, h, gap) = (px(WIDTH), px(HEIGHT), px(20.));
+    let left = point.x - gap - w;
+    let right = point.x + gap;
+    let above = point.y - gap - h;
+    let below = point.y + gap;
+    let (mut x, mut y) = (point.x - w / 2, point.y - h / 2);
+    match position {
+        Position::Right => x = if right + w <= area.right { right } else { left },
+        Position::Left => x = if left >= area.left { left } else { right },
+        Position::Above => y = if above >= area.top { above } else { below },
+        Position::Below => {
+            y = if below + h <= area.bottom {
+                below
+            } else {
+                above
+            }
+        }
+    }
     POINT {
         x: x.clamp(area.left, (area.right - w).max(area.left)),
         y: y.clamp(area.top, (area.bottom - h).max(area.top)),
@@ -168,9 +176,9 @@ fn motion(ms: u128) -> Motion {
 
 fn confirmation(scale: f32, dark: bool, ms: u128, m: &Motion) -> Option<Snapshot> {
     let (fill, edge, ink, check) = if dark {
-        (0x283a32, 0x4a5f54, 0xeff5f0, 0xa9d8bc)
+        (0x0a0a0a, 0x444444, 0xededed, 0x00dc82)
     } else {
-        (0xedf7ee, 0xb9d3c3, 0x36493f, 0x4a8468)
+        (0xffffff, 0xd4d4d4, 0x171717, 0x008a4e)
     };
     crate::ui::draw(
         (WIDTH * scale).round() as i32,
@@ -229,7 +237,7 @@ fn confirmation(scale: f32, dark: bool, ms: u128, m: &Motion) -> Option<Snapshot
     )
 }
 
-unsafe fn pointer_position() -> Option<(POINT, f32)> {
+unsafe fn pointer_position(position: Position) -> Option<(POINT, f32)> {
     let mut anchor = POINT::default();
     if GetCursorPos(&mut anchor) == 0 {
         return None;
@@ -246,7 +254,7 @@ unsafe fn pointer_position() -> Option<(POINT, f32)> {
     let mut dpi_y = 96;
     GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
     let scale = dpi.clamp(96, 768) as f32 / 96.;
-    Some((origin(anchor, info.rcMonitor, scale), scale))
+    Some((origin(anchor, info.rcMonitor, scale, position), scale))
 }
 
 unsafe extern "system" fn tick(hwnd: HWND, _: u32, _: usize, _: u32) {
@@ -350,12 +358,31 @@ mod tests {
             bottom: 1080,
         };
         for scale in [1., 1.25, 2.] {
-            for (x, y) in [(-500, 400), (-1, 0), (-1920, 1079), (-1, 1079), (-1920, 0)] {
-                let at = origin(POINT { x, y }, area, scale);
-                assert!(at.x >= area.left && at.x + (WIDTH * scale).round() as i32 <= area.right);
-                assert!(at.y >= area.top && at.y + (HEIGHT * scale).round() as i32 <= area.bottom);
-                assert_eq!(at.x > x, x != -1);
-                assert_eq!(at.y > y, y == 0);
+            let w = (WIDTH * scale).round() as i32;
+            let h = (HEIGHT * scale).round() as i32;
+            let gap = (20. * scale).round() as i32;
+            let (x, y) = (-500, 400);
+            for (position, expected) in [
+                (Position::Right, (x + gap, y - h / 2)),
+                (Position::Left, (x - gap - w, y - h / 2)),
+                (Position::Above, (x - w / 2, y - gap - h)),
+                (Position::Below, (x - w / 2, y + gap)),
+            ] {
+                let at = origin(POINT { x, y }, area, scale, position);
+                assert_eq!((at.x, at.y), expected);
+                for (x, y) in [(-1, 0), (-1920, 1079), (-1, 1079), (-1920, 0)] {
+                    let at = origin(POINT { x, y }, area, scale, position);
+                    assert!(at.x >= area.left && at.x + w <= area.right);
+                    assert!(at.y >= area.top && at.y + h <= area.bottom);
+                    match position {
+                        Position::Right | Position::Left => {
+                            assert_eq!(at.x, if x == -1 { x - gap - w } else { x + gap })
+                        }
+                        Position::Above | Position::Below => {
+                            assert_eq!(at.y, if y == 0 { y + gap } else { y - gap - h })
+                        }
+                    }
+                }
             }
         }
     }

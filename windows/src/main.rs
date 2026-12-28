@@ -82,7 +82,8 @@ impl App {
     }
 
     fn preview(&self) {
-        self.feedback.show(self.palette.get().dark);
+        self.feedback
+            .show(self.palette.get().dark, self.prefs.get().position);
     }
 }
 
@@ -226,11 +227,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 }
                 app.refresh(hwnd);
             }
-            settings::TOGGLE | settings::SYSTEM..=settings::DARK => {
+            settings::TOGGLE | settings::SYSTEM..=settings::BELOW => {
                 app.autostart_failed.set(false);
                 let prefs = settings::read(hwnd);
-                app.prefs.set(prefs);
+                let previous = app.prefs.replace(prefs);
                 app.update_listener(hwnd);
+                if prefs.position != previous.position {
+                    app.preview();
+                }
                 app.save_failed.set(!app.store.save(prefs));
                 app.refresh(hwnd);
             }

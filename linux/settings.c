@@ -7,7 +7,7 @@
 
 static GtkWidget *window, *toggle, *autostart_toggle, *tray_toggle;
 static GtkWidget *status_label, *status_dot, *status_pill_text;
-static GtkWidget *theme_buttons[3];
+static GtkWidget *theme_buttons[3], *position_buttons[4];
 static GtkCssProvider *styles;
 static AppIndicator *tray;
 static GSettings *desktop;
@@ -31,8 +31,8 @@ static gboolean is_dark_theme(void) {
     return prefer_dark || g_strrstr(lower, "dark") != NULL;
 }
 
-static void highlight(GtkWidget **buttons, int selected) {
-    for (int i = 0; i < 3; ++i) {
+static void highlight(GtkWidget **buttons, int count, int selected) {
+    for (int i = 0; i < count; ++i) {
         GtkStyleContext *ctx = gtk_widget_get_style_context(buttons[i]);
         if (i == selected) gtk_style_context_add_class(ctx, "active");
         else gtk_style_context_remove_class(ctx, "active");
@@ -40,7 +40,8 @@ static void highlight(GtkWidget **buttons, int selected) {
 }
 
 static void sync_classes(void) {
-    highlight(theme_buttons, theme_mode);
+    highlight(theme_buttons, G_N_ELEMENTS(theme_buttons), theme_mode);
+    highlight(position_buttons, G_N_ELEMENTS(position_buttons), prefs.position);
     GtkStyleContext *dot_ctx = gtk_widget_get_style_context(status_dot);
     if (available && prefs.enabled) gtk_style_context_add_class(dot_ctx, "live");
     else gtk_style_context_remove_class(dot_ctx, "live");
@@ -54,70 +55,68 @@ static void appearance(void) {
 
     prefs.dark = dark;
 
-    // Water-lily greens, shared with the feedback capsule.
+    // Monochrome surfaces with hairline borders. Green only ever means "live" or "copied".
     const char *colors = dark ?
-        "@define-color cg_bg #0F1411; @define-color cg_card #161D19; @define-color cg_border #26312B;"
-        "@define-color cg_divider #1F2923; @define-color cg_track #111814; @define-color cg_seg #26342D;"
-        "@define-color cg_edge #3A4D43; @define-color cg_text #EDF4EE; @define-color cg_muted #8FA197;"
-        "@define-color cg_subtle #5F7067; @define-color cg_accent #5E9F80; @define-color cg_live #7FCB9F;"
-        "@define-color cg_hover #1D2621; @define-color cg_off #2D3932;"
-        "@define-color cg_hero #1E3028; @define-color cg_hero_edge #2E4238;"
-        "@define-color cg_cap #283A32; @define-color cg_cap_edge #4A5F54;"
-        "@define-color cg_ink #EFF5F0; @define-color cg_check #A9D8BC;" :
-        "@define-color cg_bg #F4F8F3; @define-color cg_card #FFFFFF; @define-color cg_border #DBE6DB;"
-        "@define-color cg_divider #E8F0E8; @define-color cg_track #EAF2EA; @define-color cg_seg #FFFFFF;"
-        "@define-color cg_edge #C5D8C8; @define-color cg_text #22352D; @define-color cg_muted #566B60;"
-        "@define-color cg_subtle #9DB0A4; @define-color cg_accent #4F8A70; @define-color cg_live #5FAE84;"
-        "@define-color cg_hover #F3F8F2; @define-color cg_off #C3D2C7;"
-        "@define-color cg_hero #DCEDE0; @define-color cg_hero_edge #C6DDCF;"
-        "@define-color cg_cap #EDF7EE; @define-color cg_cap_edge #B9D3C3;"
-        "@define-color cg_ink #36493F; @define-color cg_check #4A8468;";
+        "@define-color cg_bg #000000; @define-color cg_card #0A0A0A; @define-color cg_border #333333;"
+        "@define-color cg_divider #242424; @define-color cg_track #000000; @define-color cg_seg #262626;"
+        "@define-color cg_edge #444444; @define-color cg_text #EDEDED; @define-color cg_muted #A1A1A1;"
+        "@define-color cg_subtle #666666; @define-color cg_accent #FFFFFF; @define-color cg_accent_hover #CCCCCC;"
+        "@define-color cg_on_accent #000000; @define-color cg_focus #0070F3; @define-color cg_live #00DC82;"
+        "@define-color cg_off #333333; @define-color cg_off_hover #444444; @define-color cg_knob_off #A1A1A1;" :
+        "@define-color cg_bg #FAFAFA; @define-color cg_card #FFFFFF; @define-color cg_border #EAEAEA;"
+        "@define-color cg_divider #EAEAEA; @define-color cg_track #FAFAFA; @define-color cg_seg #FFFFFF;"
+        "@define-color cg_edge #D4D4D4; @define-color cg_text #171717; @define-color cg_muted #666666;"
+        "@define-color cg_subtle #A1A1A1; @define-color cg_accent #171717; @define-color cg_accent_hover #383838;"
+        "@define-color cg_on_accent #FFFFFF; @define-color cg_focus #0070F3; @define-color cg_live #008A4E;"
+        "@define-color cg_off #C9C9C9; @define-color cg_off_hover #B3B3B3; @define-color cg_knob_off #FFFFFF;";
     static const char rules[] =
         "#settings { background: @cg_bg; }"
         "#settings label { color: @cg_text; }"
         "#settings .titlebar { background: @cg_bg; color: @cg_text; border-color: @cg_border; box-shadow: none; }"
         "#settings .titlebar button { color: @cg_muted; text-shadow: none; -gtk-icon-shadow: none; }"
-        "#settings .hero { background: @cg_hero;"
-        "  border: 1px solid @cg_hero_edge; border-radius: 12px; padding: 13px 15px; }"
-        "#settings .app-title { font-size: 17px; font-weight: 700; letter-spacing: -0.2px; }"
-        "#settings .capsule { background: @cg_cap;"
-        "  border: 1px solid @cg_cap_edge; border-radius: 999px; padding: 3px 11px; }"
-        "#settings .capsule label { font-size: 11.5px; color: @cg_ink; }"
-        "#settings .capsule .check { color: @cg_check; font-weight: 700; }"
-        "#settings .status-pill { background: alpha(@cg_card, 0.6); border-radius: 999px; padding: 2px 8px; }"
+        "#settings .hero { padding: 2px 0 6px; }"
+        "#settings .app-title { font-size: 17px; font-weight: 600; letter-spacing: -0.4px; }"
+        "#settings .capsule { background: @cg_card;"
+        "  border: 1px solid @cg_edge; border-radius: 999px; padding: 3px 11px; }"
+        "#settings .capsule label { font-size: 11.5px; color: @cg_text; }"
+        "#settings .capsule .check { color: @cg_live; font-weight: 700; }"
+        "#settings .status-pill { background: @cg_card; border: 1px solid @cg_border; border-radius: 999px; padding: 2px 8px; }"
         "#settings .status-dot { min-width: 6px; min-height: 6px; border-radius: 999px; background: @cg_subtle; }"
         "#settings .status-dot.live { background: @cg_live; }"
         "#settings .status-pill-text { font-size: 11px; color: @cg_muted; font-weight: 500; }"
-        "#settings .card { background: @cg_card; border: 1px solid @cg_border; border-radius: 12px; }"
+        "#settings .card { background: @cg_card; border: 1px solid @cg_border; border-radius: 8px; }"
         "#settings .row-title { font-size: 13px; font-weight: 500; }"
         "#settings .row-desc, #settings .footer-note { font-size: 11px; color: @cg_muted; }"
         "#settings .divider { background: @cg_divider; min-height: 1px; margin: 0 13px; }"
-        "#settings button, #settings switch { outline: 2px solid @cg_accent; outline-offset: 1px;"
-        "  -gtk-outline-radius: 9px; box-shadow: none; text-shadow: none; transition: all 120ms ease-out; }"
+        "#settings button, #settings switch { outline: 2px solid @cg_focus; outline-offset: 1px;"
+        "  -gtk-outline-radius: 8px; box-shadow: none; text-shadow: none; transition: background 100ms ease-out; }"
         "#settings switch { -gtk-outline-radius: 999px; }"
-        "#settings .preview-btn { background: @cg_card; border: 1px solid @cg_edge;"
-        "  border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 500; }"
-        "#settings .preview-btn:hover { background: @cg_hover; border-color: @cg_accent; }"
-        "#settings .preview-btn:active { background: @cg_track; }"
-        "#settings .seg-track { background: @cg_track; border: 1px solid @cg_border; border-radius: 8px; padding: 2px; }"
-        "#settings .seg-btn { background: transparent; border: 1px solid transparent; border-radius: 6px;"
+        "#settings .preview-btn { background: @cg_accent; border: 1px solid @cg_accent;"
+        "  border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: 500; }"
+        "#settings .preview-btn label { color: @cg_on_accent; }"
+        "#settings .preview-btn:hover, #settings .preview-btn:active { background: @cg_accent_hover;"
+        "  border-color: @cg_accent_hover; }"
+        "#settings .preview-btn:disabled { opacity: 0.5; }"
+        "#settings .seg-track { background: @cg_track; border: 1px solid @cg_border; border-radius: 6px; padding: 2px; }"
+        "#settings .seg-btn { background: transparent; border: 1px solid transparent; border-radius: 4px;"
         "  padding: 3px 10px; font-size: 12px; font-weight: 500; min-height: 0; min-width: 0;"
-        "  outline-offset: -2px; -gtk-outline-radius: 6px; }"
+        "  outline-offset: -2px; -gtk-outline-radius: 4px; }"
         "#settings .seg-btn label { color: @cg_muted; }"
         "#settings .seg-btn:hover label, #settings .seg-btn.active label { color: @cg_text; }"
         "#settings .seg-btn.active { background: @cg_seg; border-color: @cg_edge; }"
         "#settings switch { background: @cg_off; border: 1px solid transparent; border-radius: 999px;"
         "  min-width: 38px; min-height: 20px; }"
-        "#settings switch:hover { background: mix(@cg_off, @cg_text, 0.12); }"
+        "#settings switch:hover { background: @cg_off_hover; }"
         "#settings switch:checked { background: @cg_accent; }"
-        "#settings switch:checked:hover { background: mix(@cg_accent, @cg_text, 0.12); }"
+        "#settings switch:checked:hover { background: @cg_accent_hover; }"
         "#settings switch:disabled { opacity: 0.5; }"
-        "#settings switch slider { background: #FFFFFF; border: none; box-shadow: none; border-radius: 999px;"
+        "#settings switch slider { background: @cg_knob_off; border: none; box-shadow: none; border-radius: 999px;"
         "  min-width: 16px; min-height: 16px; margin: 1px; }"
+        "#settings switch:checked slider { background: @cg_on_accent; }"
         "#settings .ghost-btn { background: transparent; border: 1px solid transparent;"
         "  border-radius: 6px; padding: 3px 9px; font-size: 12px; }"
         "#settings .ghost-btn label { color: @cg_muted; }"
-        "#settings .ghost-btn:hover { background: @cg_hover; border-color: @cg_border; }"
+        "#settings .ghost-btn:hover { background: @cg_card; border-color: @cg_border; }"
         "#settings .ghost-btn:hover label { color: @cg_text; }";
     g_autofree char *css = g_strconcat(colors, rules, NULL);
     gtk_css_provider_load_from_data(styles, css, -1, NULL);
@@ -234,25 +233,33 @@ static void save_prefs(void) {
     g_autoptr(GKeyFile) file = g_key_file_new();
     g_key_file_set_boolean(file, "feedback", "paused", !prefs.enabled);
     g_key_file_set_integer(file, "feedback", "theme", theme_mode);
+    g_key_file_set_integer(file, "feedback", "position", prefs.position);
     g_autofree char *dir = g_path_get_dirname(path);
     if (g_mkdir_with_parents(dir, 0700) || !g_key_file_save_to_file(file, path, NULL))
         gtk_label_set_text(GTK_LABEL(status_label), "无法保存设置");
 }
 
-static void select_option(GtkButton *btn, gpointer data) {
+static void select_theme(GtkButton *btn, gpointer data) {
     (void)btn;
     theme_mode = GPOINTER_TO_INT(data);
     save_prefs();
 }
 
-static GtkWidget *segments(GtkWidget **buttons, const char *labels[]) {
+static void select_position(GtkButton *btn, gpointer data) {
+    (void)btn;
+    prefs.position = GPOINTER_TO_INT(data);
+    save_prefs();
+    if (available) feedback_preview();
+}
+
+static GtkWidget *segments(GtkWidget **buttons, const char *labels[], int count, GCallback select_option) {
     GtkWidget *track = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_style_context_add_class(gtk_widget_get_style_context(track), "seg-track");
     gtk_widget_set_valign(track, GTK_ALIGN_CENTER);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < count; ++i) {
         buttons[i] = gtk_button_new_with_label(labels[i]);
         gtk_style_context_add_class(gtk_widget_get_style_context(buttons[i]), "seg-btn");
-        g_signal_connect(buttons[i], "clicked", G_CALLBACK(select_option), GINT_TO_POINTER(i));
+        g_signal_connect(buttons[i], "clicked", select_option, GINT_TO_POINTER(i));
         gtk_box_pack_start(GTK_BOX(track), buttons[i], FALSE, FALSE, 0);
     }
     return track;
@@ -382,8 +389,26 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_box_pack_start(GTK_BOX(row2), r2_text, TRUE, TRUE, 0);
 
     const char *theme_labels[] = {"自动", "浅色", "深色"};
-    gtk_box_pack_end(GTK_BOX(row2), segments(theme_buttons, theme_labels), FALSE, FALSE, 0);
+    GtkWidget *theme_track = segments(theme_buttons, theme_labels, G_N_ELEMENTS(theme_labels), G_CALLBACK(select_theme));
+    gtk_box_pack_end(GTK_BOX(row2), theme_track, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(card), row2, FALSE, FALSE, 0);
+
+    GtkWidget *div3 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(div3), "divider");
+    gtk_box_pack_start(GTK_BOX(card), div3, FALSE, FALSE, 0);
+
+    // Row 4: Feedback position
+    GtkWidget *row_position = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_container_set_border_width(GTK_CONTAINER(row_position), 13);
+    GtkWidget *position_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_box_pack_start(GTK_BOX(position_text), make_label("提示位置", "row-title"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(position_text), make_label("相对于鼠标指针", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row_position), position_text, TRUE, TRUE, 0);
+    const char *position_labels[] = {"右侧", "左侧", "上方", "下方"};
+    GtkWidget *position_track = segments(position_buttons, position_labels, G_N_ELEMENTS(position_labels),
+                                         G_CALLBACK(select_position));
+    gtk_box_pack_end(GTK_BOX(row_position), position_track, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), row_position, FALSE, FALSE, 0);
 
     // Footer
     GtkWidget *footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -406,6 +431,8 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_switch_set_active(GTK_SWITCH(autostart_toggle), autostart_enabled());
     int mode = g_key_file_get_integer(file, "feedback", "theme", NULL);
     theme_mode = (mode >= 0 && mode <= 2) ? mode : 0;
+    int position = g_key_file_get_integer(file, "feedback", "position", NULL);
+    prefs.position = (position >= FEEDBACK_RIGHT && position <= FEEDBACK_BELOW) ? position : FEEDBACK_RIGHT;
     loading = FALSE;
 
     styles = gtk_css_provider_new();
