@@ -52,51 +52,115 @@ enum Preferences {
   }
 }
 
-private struct LinearPalette {
-  let bg: NSColor
-  let card: NSColor
-  let border: NSColor
-  let divider: NSColor
-  let muted: NSColor
-  let subtle: NSColor
-  let live: NSColor
-  let pillBg: NSColor
+// Water-lily greens, shared with the feedback capsule.
+private struct LilyPalette {
+  let bg, card, border, divider, text, muted, subtle, accent, live, pillBg, switchOff: NSColor
+  let hero, heroBorder: NSColor
+  let capsule, capsuleBorder, ink, check: NSColor
 
-  static func forAppearance(_ appearance: NSAppearance) -> LinearPalette {
+  static func forAppearance(_ appearance: NSAppearance) -> LilyPalette {
     let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    func hex(_ v: Int) -> NSColor {
-      NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255,
-              green: CGFloat((v >> 8) & 255) / 255,
-              blue: CGFloat(v & 255) / 255, alpha: 1)
-    }
-    if dark {
-      return LinearPalette(
-        bg: hex(0x0e0f12), card: hex(0x15161b), border: hex(0x24262e),
-        divider: hex(0x1e2028), muted: hex(0x8a8f98), subtle: hex(0x5c616b),
-        live: hex(0x34d399), pillBg: hex(0x161922)
-      )
-    } else {
-      return LinearPalette(
-        bg: hex(0xf6f8fb), card: hex(0xffffff), border: hex(0xe3e8ef),
-        divider: hex(0xedf1f6), muted: hex(0x64748b), subtle: hex(0x94a3b8),
-        live: hex(0x10b981), pillBg: hex(0xedf2f7)
-      )
-    }
+    func pick(_ light: Int, _ night: Int) -> NSColor { .hex(dark ? night : light) }
+    return LilyPalette(
+      bg: pick(0xf4f8f3, 0x0f1411), card: pick(0xffffff, 0x161d19),
+      border: pick(0xdbe6db, 0x26312b), divider: pick(0xe8f0e8, 0x1f2923),
+      text: pick(0x22352d, 0xedf4ee), muted: pick(0x566b60, 0x8fa197),
+      subtle: pick(0x9db0a4, 0x5f7067), accent: pick(0x4f8a70, 0x5e9f80),
+      live: pick(0x5fae84, 0x7fcb9f), pillBg: pick(0xf3f9f0, 0x1a2420),
+      switchOff: pick(0xc3d2c7, 0x2d3932),
+      hero: pick(0xdcede0, 0x1e3028),
+      heroBorder: pick(0xc6ddcf, 0x2e4238),
+      capsule: pick(0xedf7ee, 0x283a32),
+      capsuleBorder: pick(0xb9d3c3, 0x4a5f54),
+      ink: pick(0x36493f, 0xeff5f0), check: pick(0x4a8468, 0xa9d8bc)
+    )
+  }
+
+  static func dynamic(_ key: KeyPath<LilyPalette, NSColor>) -> NSColor {
+    NSColor(name: nil) { forAppearance($0)[keyPath: key] }
   }
 }
 
-private final class LinearBackgroundView: NSView {
+private final class HeroView: NSView {
   override func draw(_ dirtyRect: NSRect) {
-    LinearPalette.forAppearance(effectiveAppearance).bg.setFill()
+    let p = LilyPalette.forAppearance(effectiveAppearance)
+    let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
+    p.hero.setFill()
+    path.fill()
+    p.heroBorder.setStroke()
+    path.stroke()
+  }
+}
+
+/// A still of the feedback capsule.
+private final class CapsuleSample: NSView {
+  override var isFlipped: Bool { true }
+  override var intrinsicContentSize: NSSize { NSSize(width: 68, height: 24) }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let p = LilyPalette.forAppearance(effectiveAppearance)
+    let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 11.5, yRadius: 11.5)
+    p.capsule.setFill()
+    path.fill()
+    p.capsuleBorder.setStroke()
+    path.stroke()
+    ("已复制" as NSString).draw(at: NSPoint(x: 11, y: 4), withAttributes: [
+      .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: p.ink
+    ])
+    let check = NSBezierPath()
+    check.move(to: NSPoint(x: 50, y: 12))
+    check.line(to: NSPoint(x: 52.5, y: 14.5))
+    check.line(to: NSPoint(x: 57.5, y: 9))
+    check.lineWidth = 1.45
+    check.lineCapStyle = .round
+    check.lineJoinStyle = .round
+    p.check.setStroke()
+    check.stroke()
+  }
+}
+
+/// NSSwitch always follows the system accent, so draw the switch to keep it green.
+private final class LilySwitch: NSButton {
+  override var intrinsicContentSize: NSSize { NSSize(width: 38, height: 20) }
+  override var focusRingMaskBounds: NSRect { bounds }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    setButtonType(.switch)
+    title = ""
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { return nil }
+
+  override func drawFocusRingMask() {
+    NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let p = LilyPalette.forAppearance(effectiveAppearance)
+    let on = state == .on
+    var color = on ? p.accent : p.switchOff
+    if isHighlighted { color = color.blended(withFraction: 0.12, of: p.text) ?? color }
+    color.setFill()
+    NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    NSColor.white.setFill()
+    NSBezierPath(ovalIn: NSRect(x: on ? bounds.maxX - 18 : 2, y: 2, width: 16, height: 16)).fill()
+  }
+}
+
+private final class BackgroundView: NSView {
+  override func draw(_ dirtyRect: NSRect) {
+    LilyPalette.forAppearance(effectiveAppearance).bg.setFill()
     dirtyRect.fill()
   }
 }
 
-private final class LinearCardView: NSView {
+private final class CardView: NSView {
   override func draw(_ dirtyRect: NSRect) {
-    let p = LinearPalette.forAppearance(effectiveAppearance)
+    let p = LilyPalette.forAppearance(effectiveAppearance)
     let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-    let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+    let path = NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12)
     p.card.setFill()
     path.fill()
     p.border.setStroke()
@@ -104,14 +168,14 @@ private final class LinearCardView: NSView {
     path.stroke()
     p.divider.setStroke()
     let rowHeight = bounds.height / 3
-    NSBezierPath.strokeLine(from: NSPoint(x: 1, y: rowHeight),
-                            to: NSPoint(x: bounds.maxX - 1, y: rowHeight))
-    NSBezierPath.strokeLine(from: NSPoint(x: 1, y: rowHeight * 2),
-                            to: NSPoint(x: bounds.maxX - 1, y: rowHeight * 2))
+    NSBezierPath.strokeLine(from: NSPoint(x: 14, y: rowHeight),
+                            to: NSPoint(x: bounds.maxX - 14, y: rowHeight))
+    NSBezierPath.strokeLine(from: NSPoint(x: 14, y: rowHeight * 2),
+                            to: NSPoint(x: bounds.maxX - 14, y: rowHeight * 2))
   }
 }
 
-private final class LinearStatusPill: NSView {
+private final class StatusPill: NSView {
   private let dot = NSView()
   private let label = NSTextField(labelWithString: "运行中")
   var isLive: Bool = true { didSet { needsDisplay = true; updateText() } }
@@ -146,14 +210,11 @@ private final class LinearStatusPill: NSView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    let p = LinearPalette.forAppearance(effectiveAppearance)
+    let p = LilyPalette.forAppearance(effectiveAppearance)
     let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
     let path = NSBezierPath(roundedRect: rect, xRadius: 10.5, yRadius: 10.5)
     p.pillBg.setFill()
     path.fill()
-    p.border.setStroke()
-    path.lineWidth = 1
-    path.stroke()
     dot.layer?.cornerRadius = 3
     dot.layer?.backgroundColor = (isLive ? p.live : p.subtle).cgColor
     label.textColor = p.muted
@@ -163,9 +224,9 @@ private final class LinearStatusPill: NSView {
 final class SettingsWindow: NSWindow {
   private let onEnabledChange: () -> Void
   private let preview: () -> Void
-  private let statusPill = LinearStatusPill()
-  private let enabledToggle = NSSwitch()
-  private let autostartToggle = NSSwitch()
+  private let statusPill = StatusPill()
+  private let enabledToggle = LilySwitch()
+  private let autostartToggle = LilySwitch()
   private let autostartHint: NSTextField
 
   @available(*, unavailable)
@@ -175,7 +236,7 @@ final class SettingsWindow: NSWindow {
     self.onEnabledChange = onEnabledChange
     self.preview = preview
     self.autostartHint = NSTextField(labelWithString: "登录 macOS 时在菜单栏静默运行")
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 294),
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 344),
                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                backing: .buffered, defer: false)
     title = "CopyGlow 设置"
@@ -185,17 +246,23 @@ final class SettingsWindow: NSWindow {
     isMovableByWindowBackground = true
     center()
 
-    let root = LinearBackgroundView()
+    let root = BackgroundView()
     contentView = root
 
-    let header = NSStackView(views: [
-      label("CopyGlow", size: 16, weight: .bold),
-      statusPill,
-      NSView(),
-      previewButton()
-    ])
-    header.spacing = 8
-    header.alignment = .centerY
+    let titleRow = NSStackView(views: [label("CopyGlow", size: 17, weight: .bold), statusPill])
+    titleRow.spacing = 8
+    titleRow.alignment = .centerY
+    let sample = CapsuleSample()
+    sample.setAccessibilityElement(false)
+    let heroText = NSStackView(views: [titleRow, sample])
+    heroText.orientation = .vertical
+    heroText.alignment = .leading
+    heroText.spacing = 10
+    let heroRow = NSStackView(views: [heroText, NSView(), previewButton()])
+    heroRow.alignment = .centerY
+    heroRow.translatesAutoresizingMaskIntoConstraints = false
+    let hero = HeroView()
+    hero.addSubview(heroRow)
 
     enabledToggle.setAccessibilityLabel("启用复制提示")
     enabledToggle.target = self
@@ -203,7 +270,7 @@ final class SettingsWindow: NSWindow {
 
     let enabledText = NSStackView(views: [
       label("启用复制提示", size: 13, weight: .medium),
-      label("在鼠标旁显示「已复制 ✓」", size: 11, color: .secondaryLabelColor)
+      label("在鼠标旁显示「已复制 ✓」", size: 11, color: LilyPalette.dynamic(\.muted))
     ])
     enabledText.orientation = .vertical
     enabledText.alignment = .leading
@@ -215,7 +282,7 @@ final class SettingsWindow: NSWindow {
     autostartToggle.target = self
     autostartToggle.action = #selector(changeAutostart(_:))
     autostartHint.font = .systemFont(ofSize: 11, weight: .regular)
-    autostartHint.textColor = .secondaryLabelColor
+    autostartHint.textColor = LilyPalette.dynamic(\.muted)
 
     let autostartText = NSStackView(views: [
       label("开机自动启动", size: 13, weight: .medium),
@@ -229,7 +296,7 @@ final class SettingsWindow: NSWindow {
 
     let themeText = NSStackView(views: [
       label("外观主题", size: 13, weight: .medium),
-      label("设置面板与提示配色", size: 11, color: .secondaryLabelColor)
+      label("设置面板与提示配色", size: 11, color: LilyPalette.dynamic(\.muted))
     ])
     themeText.orientation = .vertical
     themeText.alignment = .leading
@@ -242,7 +309,7 @@ final class SettingsWindow: NSWindow {
     let themeRow = NSStackView(views: [themeText, NSView(), theme])
     themeRow.alignment = .centerY
 
-    let card = LinearCardView()
+    let card = CardView()
     for row in [enabledRow, autostartRow, themeRow] {
       row.translatesAutoresizingMaskIntoConstraints = false
       card.addSubview(row)
@@ -253,23 +320,27 @@ final class SettingsWindow: NSWindow {
     }
 
     let privacy = NSStackView(views: [
-      symbol("lock", size: 10, color: .secondaryLabelColor),
-      label("仅监听剪贴板变化，不读取或保存内容。", size: 11, color: .secondaryLabelColor)
+      symbol("lock", size: 10, color: LilyPalette.dynamic(\.muted)),
+      label("仅监听剪贴板变化，不读取或保存内容。", size: 11, color: LilyPalette.dynamic(\.muted))
     ])
     privacy.spacing = 5
     privacy.alignment = .centerY
 
-    for view in [header, card, privacy] {
+    for view in [hero, card, privacy] {
       view.translatesAutoresizingMaskIntoConstraints = false
       root.addSubview(view)
     }
 
     NSLayoutConstraint.activate([
-      header.topAnchor.constraint(equalTo: root.topAnchor, constant: 34),
-      header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-      header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+      hero.topAnchor.constraint(equalTo: root.topAnchor, constant: 34),
+      hero.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
+      hero.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+      hero.heightAnchor.constraint(equalToConstant: 84),
+      heroRow.leadingAnchor.constraint(equalTo: hero.leadingAnchor, constant: 16),
+      heroRow.trailingAnchor.constraint(equalTo: hero.trailingAnchor, constant: -16),
+      heroRow.centerYAnchor.constraint(equalTo: hero.centerYAnchor),
 
-      card.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 16),
+      card.topAnchor.constraint(equalTo: hero.bottomAnchor, constant: 12),
       card.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
       card.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
       card.heightAnchor.constraint(equalToConstant: 174),
@@ -298,7 +369,7 @@ final class SettingsWindow: NSWindow {
   }
 
   private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular,
-                     color: NSColor = .labelColor) -> NSTextField {
+                     color: NSColor = LilyPalette.dynamic(\.text)) -> NSTextField {
     let field = NSTextField(labelWithString: text)
     field.font = .systemFont(ofSize: size, weight: weight)
     field.textColor = color
@@ -326,13 +397,13 @@ final class SettingsWindow: NSWindow {
     preview()
   }
 
-  @objc private func changeEnabled(_ sender: NSSwitch) {
+  @objc private func changeEnabled(_ sender: NSButton) {
     Preferences.enabled = sender.state == .on
     statusPill.isLive = Preferences.enabled
     onEnabledChange()
   }
 
-  @objc private func changeAutostart(_ sender: NSSwitch) {
+  @objc private func changeAutostart(_ sender: NSButton) {
     let desired = sender.state == .on
     do {
       try LaunchAtLogin.setEnabled(desired)

@@ -54,60 +54,72 @@ static void appearance(void) {
 
     prefs.dark = dark;
 
-    const char *bg          = dark ? "#0E0F12" : "#F6F8FB";
-    const char *card        = dark ? "#15161B" : "#FFFFFF";
-    const char *border      = dark ? "#24262E" : "#E3E8EF";
-    const char *divider     = dark ? "#1E2028" : "#EDF1F6";
-    const char *track       = dark ? "#101116" : "#EDF1F6";
-    const char *seg_active  = dark ? "#232630" : "#FFFFFF";
-    const char *seg_border  = dark ? "#343846" : "#D4DCE6";
-    const char *text        = dark ? "#F3F4F6" : "#0F172A";
-    const char *muted       = dark ? "#8A8F98" : "#64748B";
-    const char *subtle      = dark ? "#5C616B" : "#94A3B8";
-    const char *accent      = dark ? "#38BDF8" : "#0284C7";
-    const char *btn_bg      = dark ? "#1A1C23" : "#FFFFFF";
-    const char *btn_hover   = dark ? "#22252E" : "#F1F5F9";
-    const char *pill_bg     = dark ? "#161922" : "#EDF2F7";
-    const char *live_dot    = dark ? "#34D399" : "#10B981";
-    const char *switch_off  = dark ? "#272A34" : "#CBD5E1";
-
-    g_autofree char *css = g_strdup_printf(
-        "#settings { background: %s; }"
-        "#settings label { color: %s; }"
-        "#settings .app-title { font-size: 15px; font-weight: 700; letter-spacing: -0.2px; }"
-        "#settings .status-pill { background: %s; border: 1px solid %s; border-radius: 999px; padding: 2px 8px; }"
-        "#settings .status-dot { min-width: 6px; min-height: 6px; border-radius: 999px; background: %s; }"
-        "#settings .status-dot.live { background: %s; }"
-        "#settings .status-pill-text { font-size: 11px; color: %s; font-weight: 500; }"
-        "#settings .card { background: %s; border: 1px solid %s; border-radius: 10px; }"
-        "#settings .row-title { font-size: 13px; font-weight: 500; color: %s; }"
-        "#settings .row-desc { font-size: 11px; color: %s; }"
-        "#settings .divider { background: %s; min-height: 1px; }"
-        "#settings .preview-btn { background: %s; color: %s; border: 1px solid %s;"
-        "  border-radius: 7px; padding: 5px 11px; font-size: 12px; font-weight: 500;"
-        "  box-shadow: none; text-shadow: none; }"
-        "#settings .preview-btn:hover { background: %s; border-color: %s; }"
-        "#settings .seg-track { background: %s; border: 1px solid %s; border-radius: 7px; padding: 2px; }"
-        "#settings .seg-btn { background: transparent; color: %s; border: 1px solid transparent;"
-        "  border-radius: 5px; padding: 3px 10px; font-size: 12px; font-weight: 500;"
-        "  min-height: 0; min-width: 0; box-shadow: none; text-shadow: none; }"
-        "#settings .seg-btn:hover { color: %s; }"
-        "#settings .seg-btn.active { background: %s; color: %s; border-color: %s; }"
-        "#settings switch { background: %s; border: 1px solid transparent; border-radius: 999px;"
-        "  min-width: 38px; min-height: 20px; box-shadow: none; }"
-        "#settings switch:checked { background: %s; }"
-        "#settings switch slider { background: #FFFFFF; border-radius: 999px; min-width: 16px; min-height: 16px; margin: 1px; }"
-        "#settings .footer-note { font-size: 11px; color: %s; }"
-        "#settings .ghost-btn { background: transparent; color: %s; border: 1px solid transparent;"
-        "  border-radius: 6px; padding: 3px 9px; font-size: 12px; box-shadow: none; text-shadow: none; }"
-        "#settings .ghost-btn:hover { background: %s; color: %s; border-color: %s; }",
-        bg, text,
-        pill_bg, border, subtle, live_dot, muted,
-        card, border, text, muted, divider,
-        btn_bg, text, border, btn_hover, seg_border,
-        track, border, muted, text, seg_active, text, seg_border,
-        switch_off, accent,
-        muted, muted, btn_hover, text, border);
+    // Water-lily greens, shared with the feedback capsule.
+    const char *colors = dark ?
+        "@define-color cg_bg #0F1411; @define-color cg_card #161D19; @define-color cg_border #26312B;"
+        "@define-color cg_divider #1F2923; @define-color cg_track #111814; @define-color cg_seg #26342D;"
+        "@define-color cg_edge #3A4D43; @define-color cg_text #EDF4EE; @define-color cg_muted #8FA197;"
+        "@define-color cg_subtle #5F7067; @define-color cg_accent #5E9F80; @define-color cg_live #7FCB9F;"
+        "@define-color cg_hover #1D2621; @define-color cg_off #2D3932;"
+        "@define-color cg_hero #1E3028; @define-color cg_hero_edge #2E4238;"
+        "@define-color cg_cap #283A32; @define-color cg_cap_edge #4A5F54;"
+        "@define-color cg_ink #EFF5F0; @define-color cg_check #A9D8BC;" :
+        "@define-color cg_bg #F4F8F3; @define-color cg_card #FFFFFF; @define-color cg_border #DBE6DB;"
+        "@define-color cg_divider #E8F0E8; @define-color cg_track #EAF2EA; @define-color cg_seg #FFFFFF;"
+        "@define-color cg_edge #C5D8C8; @define-color cg_text #22352D; @define-color cg_muted #566B60;"
+        "@define-color cg_subtle #9DB0A4; @define-color cg_accent #4F8A70; @define-color cg_live #5FAE84;"
+        "@define-color cg_hover #F3F8F2; @define-color cg_off #C3D2C7;"
+        "@define-color cg_hero #DCEDE0; @define-color cg_hero_edge #C6DDCF;"
+        "@define-color cg_cap #EDF7EE; @define-color cg_cap_edge #B9D3C3;"
+        "@define-color cg_ink #36493F; @define-color cg_check #4A8468;";
+    static const char rules[] =
+        "#settings { background: @cg_bg; }"
+        "#settings label { color: @cg_text; }"
+        "#settings .titlebar { background: @cg_bg; color: @cg_text; border-color: @cg_border; box-shadow: none; }"
+        "#settings .titlebar button { color: @cg_muted; text-shadow: none; -gtk-icon-shadow: none; }"
+        "#settings .hero { background: @cg_hero;"
+        "  border: 1px solid @cg_hero_edge; border-radius: 12px; padding: 13px 15px; }"
+        "#settings .app-title { font-size: 17px; font-weight: 700; letter-spacing: -0.2px; }"
+        "#settings .capsule { background: @cg_cap;"
+        "  border: 1px solid @cg_cap_edge; border-radius: 999px; padding: 3px 11px; }"
+        "#settings .capsule label { font-size: 11.5px; color: @cg_ink; }"
+        "#settings .capsule .check { color: @cg_check; font-weight: 700; }"
+        "#settings .status-pill { background: alpha(@cg_card, 0.6); border-radius: 999px; padding: 2px 8px; }"
+        "#settings .status-dot { min-width: 6px; min-height: 6px; border-radius: 999px; background: @cg_subtle; }"
+        "#settings .status-dot.live { background: @cg_live; }"
+        "#settings .status-pill-text { font-size: 11px; color: @cg_muted; font-weight: 500; }"
+        "#settings .card { background: @cg_card; border: 1px solid @cg_border; border-radius: 12px; }"
+        "#settings .row-title { font-size: 13px; font-weight: 500; }"
+        "#settings .row-desc, #settings .footer-note { font-size: 11px; color: @cg_muted; }"
+        "#settings .divider { background: @cg_divider; min-height: 1px; margin: 0 13px; }"
+        "#settings button, #settings switch { outline: 2px solid @cg_accent; outline-offset: 1px;"
+        "  -gtk-outline-radius: 9px; box-shadow: none; text-shadow: none; transition: all 120ms ease-out; }"
+        "#settings switch { -gtk-outline-radius: 999px; }"
+        "#settings .preview-btn { background: @cg_card; border: 1px solid @cg_edge;"
+        "  border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 500; }"
+        "#settings .preview-btn:hover { background: @cg_hover; border-color: @cg_accent; }"
+        "#settings .preview-btn:active { background: @cg_track; }"
+        "#settings .seg-track { background: @cg_track; border: 1px solid @cg_border; border-radius: 8px; padding: 2px; }"
+        "#settings .seg-btn { background: transparent; border: 1px solid transparent; border-radius: 6px;"
+        "  padding: 3px 10px; font-size: 12px; font-weight: 500; min-height: 0; min-width: 0;"
+        "  outline-offset: -2px; -gtk-outline-radius: 6px; }"
+        "#settings .seg-btn label { color: @cg_muted; }"
+        "#settings .seg-btn:hover label, #settings .seg-btn.active label { color: @cg_text; }"
+        "#settings .seg-btn.active { background: @cg_seg; border-color: @cg_edge; }"
+        "#settings switch { background: @cg_off; border: 1px solid transparent; border-radius: 999px;"
+        "  min-width: 38px; min-height: 20px; }"
+        "#settings switch:hover { background: mix(@cg_off, @cg_text, 0.12); }"
+        "#settings switch:checked { background: @cg_accent; }"
+        "#settings switch:checked:hover { background: mix(@cg_accent, @cg_text, 0.12); }"
+        "#settings switch:disabled { opacity: 0.5; }"
+        "#settings switch slider { background: #FFFFFF; border: none; box-shadow: none; border-radius: 999px;"
+        "  min-width: 16px; min-height: 16px; margin: 1px; }"
+        "#settings .ghost-btn { background: transparent; border: 1px solid transparent;"
+        "  border-radius: 6px; padding: 3px 9px; font-size: 12px; }"
+        "#settings .ghost-btn label { color: @cg_muted; }"
+        "#settings .ghost-btn:hover { background: @cg_hover; border-color: @cg_border; }"
+        "#settings .ghost-btn:hover label { color: @cg_text; }";
+    g_autofree char *css = g_strconcat(colors, rules, NULL);
     gtk_css_provider_load_from_data(styles, css, -1, NULL);
     sync_classes();
 }
@@ -288,8 +300,10 @@ static void activate(GtkApplication *app, gpointer data) {
 
     // Header
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_style_context_add_class(gtk_widget_get_style_context(header), "hero");
     gtk_box_pack_start(GTK_BOX(root), header, FALSE, FALSE, 0);
 
+    GtkWidget *hero_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 9);
     GtkWidget *title_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(title_box), make_label("CopyGlow", "app-title"), FALSE, FALSE, 0);
 
@@ -303,10 +317,19 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_box_pack_start(GTK_BOX(pill), status_dot, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(pill), status_pill_text, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(title_box), pill, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(header), title_box, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(hero_text), title_box, FALSE, FALSE, 0);
+
+    GtkWidget *sample = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_style_context_add_class(gtk_widget_get_style_context(sample), "capsule");
+    gtk_widget_set_halign(sample, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(sample), make_label("已复制", NULL), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(sample), make_label("✓", "check"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(hero_text), sample, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(header), hero_text, TRUE, TRUE, 0);
 
     GtkWidget *preview = gtk_button_new_with_label("预览提示");
     gtk_style_context_add_class(gtk_widget_get_style_context(preview), "preview-btn");
+    gtk_widget_set_valign(preview, GTK_ALIGN_CENTER);
     gtk_widget_set_tooltip_text(preview, "预览复制提示 (Ctrl+Enter)");
     g_signal_connect(preview, "clicked", G_CALLBACK(feedback_preview), NULL);
     gtk_box_pack_end(GTK_BOX(header), preview, FALSE, FALSE, 0);

@@ -1,6 +1,14 @@
 import AppKit
 import QuartzCore
 
+extension NSColor {
+  static func hex(_ value: Int) -> NSColor {
+    NSColor(srgbRed: CGFloat((value >> 16) & 255) / 255,
+            green: CGFloat((value >> 8) & 255) / 255,
+            blue: CGFloat(value & 255) / 255, alpha: 1)
+  }
+}
+
 private final class IndicatorPanel: NSPanel {
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
@@ -27,13 +35,10 @@ private final class ConfirmationView: NSView {
     let h = 12 + 12 * (open - exit)
     let rect = NSRect(x: x, y: 22 - h / 2, width: w, height: h)
     let shape = NSBezierPath(roundedRect: rect, xRadius: h / 2, yRadius: h / 2)
-    let mist = dark ? NSColor(srgbRed: 0.19, green: 0.23, blue: 0.25, alpha: 1)
-                    : NSColor(srgbRed: 0.91, green: 0.95, blue: 0.95, alpha: 1)
-    let lilac = dark ? NSColor(srgbRed: 0.22, green: 0.22, blue: 0.25, alpha: 1)
-                     : NSColor(srgbRed: 0.95, green: 0.94, blue: 0.96, alpha: 1)
-    let ink = NSColor(white: dark ? 0.94 : 0.29, alpha: 1)
-    NSGradient(starting: mist, ending: lilac)?.draw(in: shape, angle: 10)
-    NSColor(white: dark ? 0.34 : 0.86, alpha: 1).setStroke()
+    let ink = NSColor.hex(dark ? 0xeff5f0 : 0x36493f)
+    NSColor.hex(dark ? 0x283a32 : 0xedf7ee).setFill()
+    shape.fill()
+    NSColor.hex(dark ? 0x4a5f54 : 0xb9d3c3).setStroke()
     shape.lineWidth = 1 / (window?.backingScaleFactor ?? 1)
     shape.stroke()
     NSGraphicsContext.saveGraphicsState()
@@ -56,9 +61,7 @@ private final class ConfirmationView: NSView {
       path.lineWidth = 1.45
       path.lineCapStyle = .round
       path.lineJoinStyle = .round
-      let check = dark ? NSColor(srgbRed: 0.71, green: 0.81, blue: 0.8, alpha: 1)
-                       : NSColor(srgbRed: 0.32, green: 0.45, blue: 0.47, alpha: 1)
-      check.setStroke()
+      NSColor.hex(dark ? 0xa9d8bc : 0x4a8468).setStroke()
       path.stroke()
     }
     NSGraphicsContext.restoreGraphicsState()

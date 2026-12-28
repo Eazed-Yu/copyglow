@@ -1,5 +1,5 @@
 //! Capture the pointer once, so moving it never drags a confirmation across the screen.
-use cpui_render::{Color, ColorStop, Font, GradientShape, Rect, Snapshot, Stroke};
+use cpui_render::{Color, Font, Rect, Snapshot, Stroke};
 use std::{
     cell::Cell,
     mem::size_of,
@@ -167,10 +167,10 @@ fn motion(ms: u128) -> Motion {
 }
 
 fn confirmation(scale: f32, dark: bool, ms: u128, m: &Motion) -> Option<Snapshot> {
-    let (mist, lilac, edge, ink, check) = if dark {
-        (0x303a40, 0x383740, 0x51555f, 0xf0f1f3, 0xb4cecd)
+    let (fill, edge, ink, check) = if dark {
+        (0x283a32, 0x4a5f54, 0xeff5f0, 0xa9d8bc)
     } else {
-        (0xe9f1f2, 0xf3eff6, 0xd5dce1, 0x434b54, 0x517478)
+        (0xedf7ee, 0xb9d3c3, 0x36493f, 0x4a8468)
     };
     crate::ui::draw(
         (WIDTH * scale).round() as i32,
@@ -186,16 +186,7 @@ fn confirmation(scale: f32, dark: bool, ms: u128, m: &Motion) -> Option<Snapshot
                 b.w - 2. * border,
                 b.h - 2. * border,
             );
-            frame.fill_gradient(
-                inside,
-                inside.h / 2.,
-                GradientShape::Linear(100.),
-                &[
-                    ColorStop::new(Color::hex(mist), 0.),
-                    ColorStop::new(Color::hex(lilac), 1.),
-                ],
-                frame.bounds(),
-            );
+            frame.rounded(inside, inside.h / 2., Color::hex(fill));
 
             let font = Font::ui(11.5);
             let metrics = frame.metrics(font);
