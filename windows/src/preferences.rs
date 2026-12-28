@@ -41,6 +41,9 @@ pub enum Style {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preferences {
     pub style: Style,
+    pub text: bool,
+    pub size: u32,
+    pub opacity: u32,
     pub position: Position,
     pub enabled: bool,
     pub theme: Theme,
@@ -52,8 +55,19 @@ impl Preferences {
         theme: Option<u32>,
         position: Option<u32>,
         style: Option<u32>,
+        text: Option<u32>,
+        size: Option<u32>,
+        opacity: Option<u32>,
     ) -> Self {
         Self {
+            // v0.8 stored only the style. Preserve its original content on upgrade.
+            text: match text {
+                Some(0) => false,
+                Some(1) => true,
+                _ => style != Some(1),
+            },
+            size: size.filter(|v| (75..=200).contains(v)).unwrap_or(100),
+            opacity: opacity.filter(|v| (50..=100).contains(v)).unwrap_or(90),
             style: match style {
                 Some(1) => Style::Glossy,
                 _ => Style::Flat,
@@ -89,6 +103,9 @@ impl Preferences {
             value("Theme"),
             value("Position"),
             value("Style"),
+            value("Text"),
+            value("Size"),
+            value("Opacity"),
         )
     }
 
@@ -141,6 +158,9 @@ impl Store {
                 read_dword(PREFERENCES, w!("Theme")),
                 read_dword(PREFERENCES, w!("Position")),
                 read_dword(PREFERENCES, w!("Style")),
+                read_dword(PREFERENCES, w!("Text")),
+                read_dword(PREFERENCES, w!("Size")),
+                read_dword(PREFERENCES, w!("Opacity")),
             ),
             Self::Portable(path) => {
                 Preferences::parse(&fs::read_to_string(path).unwrap_or_default())
@@ -174,7 +194,10 @@ impl Store {
                 let saved = write(w!("Enabled"), prefs.enabled as u32)
                     && write(w!("Theme"), prefs.theme as u32)
                     && write(w!("Position"), prefs.position as u32)
-                    && write(w!("Style"), prefs.style as u32);
+                    && write(w!("Style"), prefs.style as u32)
+                    && write(w!("Text"), prefs.text as u32)
+                    && write(w!("Size"), prefs.size)
+                    && write(w!("Opacity"), prefs.opacity);
                 RegCloseKey(key);
                 saved
             },
@@ -188,8 +211,14 @@ fn save_file(path: &Path, prefs: Preferences) -> io::Result<()> {
     let result = (|| {
         writeln!(
             file,
-            "Enabled={}\nTheme={}\nPosition={}\nStyle={}",
-            prefs.enabled as u32, prefs.theme as u32, prefs.position as u32, prefs.style as u32
+            "Enabled={}\nTheme={}\nPosition={}\nStyle={}\nText={}\nSize={}\nOpacity={}",
+            prefs.enabled as u32,
+            prefs.theme as u32,
+            prefs.position as u32,
+            prefs.style as u32,
+            prefs.text as u32,
+            prefs.size,
+            prefs.opacity
         )?;
         file.sync_all()?;
         drop(file);
@@ -279,7 +308,13 @@ mod tests {
             theme: Theme::System,
             position: Position::Right,
             style: Style::Flat,
+            text: true,
+            size: 100,
+            opacity: 90,
         };
+        assert!(!Preferences::parse("Style=1").text);
+        assert!(Preferences::parse("Style=1\nText=1").text);
+        assert_eq!(Preferences::parse("Size=0\nOpacity=200"), defaults);
         assert_eq!(Preferences::parse(""), defaults);
         assert_eq!(
             Preferences::parse("Enabled=bad\nTheme=42\nPosition=4\nStyle=2"),
@@ -314,6 +349,9 @@ mod tests {
         ] {
             let prefs = Preferences {
                 enabled: theme != Theme::Light,
+                text: theme != Theme::System,
+                size: 135,
+                opacity: 75,
                 position,
                 style,
                 theme,

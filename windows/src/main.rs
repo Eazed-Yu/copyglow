@@ -83,8 +83,7 @@ impl App {
 
     fn preview(&self) {
         let prefs = self.prefs.get();
-        self.feedback
-            .show(self.palette.get().dark, prefs.position, prefs.style);
+        self.feedback.show(self.palette.get().dark, prefs);
     }
 }
 
@@ -144,15 +143,26 @@ unsafe fn run(reopen: HANDLE) {
     settings::init(hwnd, prefs, autostart);
     app.update_listener(hwnd);
     settings::refresh(hwnd, app.palette.get().dark);
-    app.tray_visible
-        .set(add_tray(hwnd, app.prefs.get().enabled && app.listening.get()));
+    app.tray_visible.set(add_tray(
+        hwnd,
+        app.prefs.get().enabled && app.listening.get(),
+    ));
     if !background || !app.tray_visible.get() {
         present(hwnd);
     }
 
     let mut msg = MSG::default();
+    let handles = [reopen, app.feedback.timer()];
+    let count = if handles[1].is_null() { 1 } else { 2 };
     'pump: loop {
-        match MsgWaitForMultipleObjectsEx(1, &reopen, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) {
+        match MsgWaitForMultipleObjectsEx(
+            count,
+            handles.as_ptr(),
+            INFINITE,
+            QS_ALLINPUT,
+            MWMO_INPUTAVAILABLE,
+        ) {
+            event if count == 2 && event == WAIT_OBJECT_0 + 1 => app.feedback.tick(),
             WAIT_OBJECT_0 => present(hwnd),
             WAIT_FAILED => break,
             _ => {
@@ -202,11 +212,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
             app.refresh(hwnd);
         }
+        WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => app.feedback.dismiss(),
         WM_DPICHANGED => settings::resize(hwnd, &*(lp as *const RECT)),
         WM_PAINT => settings::paint(
             hwnd,
             app.palette.get(),
-            app.prefs.get().style,
+            app.prefs.get(),
             app.prefs.get().enabled && app.listening.get(),
             app.status(),
         ),
@@ -225,16 +236,23 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 let ok = preferences::set_autostart(desired);
                 app.autostart_failed.set(!ok);
                 if !ok {
-                    settings::set_checked(hwnd, settings::AUTOSTART, preferences::autostart_enabled());
+                    settings::set_checked(
+                        hwnd,
+                        settings::AUTOSTART,
+                        preferences::autostart_enabled(),
+                    );
                 }
                 app.refresh(hwnd);
             }
-            settings::TOGGLE | settings::SYSTEM..=settings::GLOSSY => {
+            settings::TOGGLE | settings::SYSTEM..=settings::OPAQUE => {
                 app.autostart_failed.set(false);
-                let prefs = settings::read(hwnd);
+                let prefs = settings::read(hwnd, app.prefs.get(), wp as u16 as i32);
                 let previous = app.prefs.replace(prefs);
                 app.update_listener(hwnd);
-                if (prefs.position, prefs.style) != (previous.position, previous.style) {
+                if prefs != previous
+                    && prefs.theme == previous.theme
+                    && prefs.enabled == previous.enabled
+                {
                     app.preview();
                 }
                 app.save_failed.set(!app.store.save(prefs));
@@ -247,9 +265,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_CONTEXTMENU => tray_menu(hwnd, app, wp),
             _ => {}
         },
-        m if m == app.taskbar_created && m != 0 => app
-            .tray_visible
-            .set(add_tray(hwnd, app.prefs.get().enabled && app.listening.get())),
+        m if m == app.taskbar_created && m != 0 => app.tray_visible.set(add_tray(
+            hwnd,
+            app.prefs.get().enabled && app.listening.get(),
+        )),
         WM_CLOSE if app.tray_visible.get() => {
             ShowWindow(hwnd, SW_HIDE);
         }

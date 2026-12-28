@@ -1,4 +1,5 @@
 #include "feedback.h"
+#include <math.h>
 #include <errno.h>
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
@@ -7,7 +8,8 @@
 
 static GtkWidget *window, *toggle, *autostart_toggle, *tray_toggle;
 static GtkWidget *status_label, *status_dot, *status_pill_text;
-static GtkWidget *theme_buttons[3], *position_buttons[4], *style_buttons[2], *sample;
+static GtkWidget *theme_buttons[3], *position_buttons[4], *style_buttons[2], *content_buttons[2], *sample;
+static GtkWidget *size_scale, *opacity_scale, *size_value, *opacity_value;
 static GtkCssProvider *styles;
 static AppIndicator *tray;
 static GSettings *desktop;
@@ -39,10 +41,26 @@ static void highlight(GtkWidget **buttons, int count, int selected) {
     }
 }
 
+static void set_percent_label(GtkWidget *label, int value) {
+    char text[16];
+    g_snprintf(text, sizeof text, "%d%%", value);
+    gtk_label_set_text(GTK_LABEL(label), text);
+}
+
 static void sync_classes(void) {
     highlight(theme_buttons, G_N_ELEMENTS(theme_buttons), theme_mode);
     highlight(position_buttons, G_N_ELEMENTS(position_buttons), prefs.position);
     highlight(style_buttons, G_N_ELEMENTS(style_buttons), prefs.style);
+    highlight(content_buttons, G_N_ELEMENTS(content_buttons), prefs.content);
+    gboolean prev = loading;
+    loading = TRUE;
+    if (size_scale) {
+        gtk_range_set_value(GTK_RANGE(size_scale), prefs.size);
+        gtk_range_set_value(GTK_RANGE(opacity_scale), prefs.opacity);
+        set_percent_label(size_value, prefs.size);
+        set_percent_label(opacity_value, prefs.opacity);
+    }
+    loading = prev;
     gtk_widget_queue_draw(sample);
     GtkStyleContext *dot_ctx = gtk_widget_get_style_context(status_dot);
     if (available && prefs.enabled) gtk_style_context_add_class(dot_ctx, "live");
@@ -115,7 +133,14 @@ static void appearance(void) {
         "  border-radius: 6px; padding: 3px 9px; font-size: 12px; }"
         "#settings .ghost-btn label { color: @cg_muted; }"
         "#settings .ghost-btn:hover { background: @cg_card; border-color: @cg_border; }"
-        "#settings .ghost-btn:hover label { color: @cg_text; }";
+        "#settings .ghost-btn:hover label { color: @cg_text; }"
+        "#settings .value-label { font-size: 12px; color: @cg_muted; }"
+        "#settings scale { padding: 0; }"
+        "#settings scale trough { background: @cg_off; border: none; border-radius: 999px; min-height: 4px; }"
+        "#settings scale highlight { background: @cg_accent; border-radius: 999px; }"
+        "#settings scale slider { background: @cg_card; border: 1px solid @cg_edge; border-radius: 999px;"
+        "  min-width: 14px; min-height: 14px; margin: -5px; box-shadow: none; }"
+        "#settings scale slider:hover { border-color: @cg_subtle; }";
     g_autofree char *css = g_strconcat(colors, rules, NULL);
     gtk_css_provider_load_from_data(styles, css, -1, NULL);
     sync_classes();
@@ -233,6 +258,9 @@ static void save_prefs(void) {
     g_key_file_set_integer(file, "feedback", "theme", theme_mode);
     g_key_file_set_integer(file, "feedback", "position", prefs.position);
     g_key_file_set_integer(file, "feedback", "style", prefs.style);
+    g_key_file_set_boolean(file, "feedback", "text", prefs.content == FEEDBACK_TEXT_CHECK);
+    g_key_file_set_integer(file, "feedback", "size", prefs.size);
+    g_key_file_set_integer(file, "feedback", "opacity", prefs.opacity);
     g_autofree char *dir = g_path_get_dirname(path);
     if (g_mkdir_with_parents(dir, 0700) || !g_key_file_save_to_file(file, path, NULL))
         gtk_label_set_text(GTK_LABEL(status_label), "无法保存设置");
@@ -258,10 +286,35 @@ static void select_style(GtkButton *btn, gpointer data) {
     if (available) feedback_preview();
 }
 
+static void select_content(GtkButton *btn, gpointer data) {
+    (void)btn;
+    prefs.content = GPOINTER_TO_INT(data);
+    save_prefs();
+    if (available) feedback_preview();
+}
+
+static void on_percent_changed(GtkRange *range, gpointer data) {
+    (void)data;
+    if (loading) return;
+    int *percent = GTK_WIDGET(range) == size_scale ? &prefs.size : &prefs.opacity;
+    int value = (int)lround(gtk_range_get_value(range) / 5.0) * 5;
+    loading = TRUE;
+    gtk_range_set_value(range, value);
+    loading = FALSE;
+    if (*percent == value) return;
+    *percent = value;
+    save_prefs();
+    if (available) feedback_preview();
+}
+
 static gboolean draw_sample(GtkWidget *widget, cairo_t *cr, gpointer data) {
     (void)data;
+    if (prefs.dark) cairo_set_source_rgb(cr, 0, 0, 0);
+    else cairo_set_source_rgb(cr, 0xFA / 255.0, 0xFA / 255.0, 0xFA / 255.0);
+    cairo_paint(cr);
     // The widget trims the canvas margin on the left so the capsule lines up with the title.
-    cairo_translate(cr, -9, -5);
+    double k = prefs.size / 100.0;
+    cairo_translate(cr, -9 * k, gtk_widget_get_allocated_height(widget) / 2.0 - 22 * k);
     feedback_draw_sample(cr, &prefs, gtk_widget_get_scale_factor(widget));
     return TRUE;
 }
@@ -302,6 +355,24 @@ static GtkWidget *make_label(const char *text, const char *cls) {
     return lbl;
 }
 
+static GtkWidget *percent_slider(GtkWidget **scale, GtkWidget **value, double min, double max) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+    *scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, min, max, 5);
+    gtk_scale_set_draw_value(GTK_SCALE(*scale), FALSE);
+    gtk_range_set_increments(GTK_RANGE(*scale), 5, 5);
+    gtk_widget_set_size_request(*scale, 140, -1);
+    gtk_widget_set_valign(*scale, GTK_ALIGN_CENTER);
+    gtk_box_pack_start(GTK_BOX(box), *scale, TRUE, TRUE, 0);
+    *value = make_label("", "value-label");
+    gtk_label_set_xalign(GTK_LABEL(*value), 1.0f);
+    gtk_widget_set_size_request(*value, 38, -1);
+    gtk_widget_set_valign(*value, GTK_ALIGN_CENTER);
+    gtk_box_pack_end(GTK_BOX(box), *value, FALSE, FALSE, 0);
+    g_signal_connect(*scale, "value-changed", G_CALLBACK(on_percent_changed), NULL);
+    return box;
+}
+
 static void activate(GtkApplication *app, gpointer data) {
     (void)data;
     if (window) { present(); return; }
@@ -315,7 +386,7 @@ static void activate(GtkApplication *app, gpointer data) {
     g_signal_connect(window, "delete-event", G_CALLBACK(gtk_widget_hide_on_delete), NULL);
     g_signal_connect(window, "key-press-event", G_CALLBACK(on_key_press), NULL);
 
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_set_border_width(GTK_CONTAINER(root), 18);
     gtk_container_add(GTK_CONTAINER(window), root);
 
@@ -342,7 +413,8 @@ static void activate(GtkApplication *app, gpointer data) {
 
     // A still of the feedback capsule, in the selected style.
     sample = gtk_drawing_area_new();
-    gtk_widget_set_size_request(sample, 77, 37);
+    // Reserve the largest sample so changing scale never moves the sliders.
+    gtk_widget_set_size_request(sample, 154, 74);
     gtk_widget_set_halign(sample, GTK_ALIGN_START);
     g_signal_connect(sample, "draw", G_CALLBACK(draw_sample), NULL);
     gtk_box_pack_start(GTK_BOX(hero_text), sample, FALSE, FALSE, 0);
@@ -362,10 +434,10 @@ static void activate(GtkApplication *app, gpointer data) {
 
     // Row 1: Enable switch
     GtkWidget *row1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
-    gtk_container_set_border_width(GTK_CONTAINER(row1), 13);
+    gtk_container_set_border_width(GTK_CONTAINER(row1), 9);
     GtkWidget *r1_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_pack_start(GTK_BOX(r1_text), make_label("启用复制提示", "row-title"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(r1_text), make_label("在鼠标旁显示「已复制 ✓」", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r1_text), make_label("在鼠标旁显示复制提示", "row-desc"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row1), r1_text, TRUE, TRUE, 0);
     toggle = gtk_switch_new();
     gtk_widget_set_valign(toggle, GTK_ALIGN_CENTER);
@@ -379,7 +451,7 @@ static void activate(GtkApplication *app, gpointer data) {
 
     // Row 2: Autostart switch
     GtkWidget *row_auto = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
-    gtk_container_set_border_width(GTK_CONTAINER(row_auto), 13);
+    gtk_container_set_border_width(GTK_CONTAINER(row_auto), 9);
     GtkWidget *ra_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_pack_start(GTK_BOX(ra_text), make_label("开机自动启动", "row-title"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ra_text), make_label("登录桌面时在托盘静默运行", "row-desc"), FALSE, FALSE, 0);
@@ -396,7 +468,7 @@ static void activate(GtkApplication *app, gpointer data) {
 
     // Row 3: Theme segmented control
     GtkWidget *row2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
-    gtk_container_set_border_width(GTK_CONTAINER(row2), 13);
+    gtk_container_set_border_width(GTK_CONTAINER(row2), 9);
     GtkWidget *r2_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_pack_start(GTK_BOX(r2_text), make_label("外观主题", "row-title"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(r2_text), make_label("设置面板与提示配色", "row-desc"), FALSE, FALSE, 0);
@@ -413,7 +485,7 @@ static void activate(GtkApplication *app, gpointer data) {
 
     // Row 4: Feedback position
     GtkWidget *row_position = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
-    gtk_container_set_border_width(GTK_CONTAINER(row_position), 13);
+    gtk_container_set_border_width(GTK_CONTAINER(row_position), 9);
     GtkWidget *position_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_pack_start(GTK_BOX(position_text), make_label("提示位置", "row-title"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(position_text), make_label("相对于鼠标指针", "row-desc"), FALSE, FALSE, 0);
@@ -430,16 +502,63 @@ static void activate(GtkApplication *app, gpointer data) {
 
     // Row 5: Feedback style
     GtkWidget *row_style = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
-    gtk_container_set_border_width(GTK_CONTAINER(row_style), 13);
+    gtk_container_set_border_width(GTK_CONTAINER(row_style), 9);
     GtkWidget *style_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_pack_start(GTK_BOX(style_text), make_label("提示样式", "row-title"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(style_text), make_label("黑白文字胶囊或绿色对勾胶囊", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(style_text), make_label("细边框黑白或绿色立体胶囊", "row-desc"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row_style), style_text, TRUE, TRUE, 0);
     const char *style_labels[] = {"简约", "拟物"};
     GtkWidget *style_track = segments(style_buttons, style_labels, G_N_ELEMENTS(style_labels),
                                       G_CALLBACK(select_style));
     gtk_box_pack_end(GTK_BOX(row_style), style_track, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(card), row_style, FALSE, FALSE, 0);
+
+    GtkWidget *div5 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(div5), "divider");
+    gtk_box_pack_start(GTK_BOX(card), div5, FALSE, FALSE, 0);
+
+    // Row 6: Feedback content
+    GtkWidget *row_content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_container_set_border_width(GTK_CONTAINER(row_content), 9);
+    GtkWidget *content_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_box_pack_start(GTK_BOX(content_text), make_label("提示内容", "row-title"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(content_text), make_label("文字加对勾，或仅显示对勾", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row_content), content_text, TRUE, TRUE, 0);
+    const char *content_labels[] = {"文字和对勾", "仅对勾"};
+    GtkWidget *content_track = segments(content_buttons, content_labels, G_N_ELEMENTS(content_labels),
+                                        G_CALLBACK(select_content));
+    gtk_box_pack_end(GTK_BOX(row_content), content_track, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), row_content, FALSE, FALSE, 0);
+
+    GtkWidget *div6 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(div6), "divider");
+    gtk_box_pack_start(GTK_BOX(card), div6, FALSE, FALSE, 0);
+
+    // Row 7: Feedback size
+    GtkWidget *row_size = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_container_set_border_width(GTK_CONTAINER(row_size), 9);
+    GtkWidget *size_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_box_pack_start(GTK_BOX(size_text), make_label("提示大小", "row-title"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(size_text), make_label("75%–200%，每档 5%", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row_size), size_text, TRUE, TRUE, 0);
+    GtkWidget *size_track = percent_slider(&size_scale, &size_value, 75, 200);
+    gtk_box_pack_end(GTK_BOX(row_size), size_track, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), row_size, FALSE, FALSE, 0);
+
+    GtkWidget *div7 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(div7), "divider");
+    gtk_box_pack_start(GTK_BOX(card), div7, FALSE, FALSE, 0);
+
+    // Row 8: Opacity
+    GtkWidget *row_opacity = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_container_set_border_width(GTK_CONTAINER(row_opacity), 9);
+    GtkWidget *opacity_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_box_pack_start(GTK_BOX(opacity_text), make_label("不透明度", "row-title"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(opacity_text), make_label("50%–100%，默认 90%", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row_opacity), opacity_text, TRUE, TRUE, 0);
+    GtkWidget *opacity_track = percent_slider(&opacity_scale, &opacity_value, 50, 100);
+    gtk_box_pack_end(GTK_BOX(row_opacity), opacity_track, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), row_opacity, FALSE, FALSE, 0);
 
     // Footer
     GtkWidget *footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -466,6 +585,18 @@ static void activate(GtkApplication *app, gpointer data) {
     prefs.position = (position >= FEEDBACK_RIGHT && position <= FEEDBACK_BELOW) ? position : FEEDBACK_RIGHT;
     prefs.style = g_key_file_get_integer(file, "feedback", "style", NULL) == FEEDBACK_GLOSSY
                       ? FEEDBACK_GLOSSY : FEEDBACK_FLAT;
+    g_autoptr(GError) text_error = NULL;
+    gboolean text = g_key_file_get_boolean(file, "feedback", "text", &text_error);
+    if (text_error) {
+        // Older settings stored only the style; keep that original content once, then save it.
+        prefs.content = prefs.style == FEEDBACK_GLOSSY ? FEEDBACK_CHECK_ONLY : FEEDBACK_TEXT_CHECK;
+    } else {
+        prefs.content = text ? FEEDBACK_TEXT_CHECK : FEEDBACK_CHECK_ONLY;
+    }
+    int size = g_key_file_get_integer(file, "feedback", "size", NULL);
+    prefs.size = (size >= 75 && size <= 200) ? size : 100;
+    int opacity = g_key_file_get_integer(file, "feedback", "opacity", NULL);
+    prefs.opacity = (opacity >= 50 && opacity <= 100) ? opacity : 90;
     loading = FALSE;
 
     styles = gtk_css_provider_new();

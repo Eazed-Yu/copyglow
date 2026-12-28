@@ -39,14 +39,19 @@ private final class IndicatorPanel: NSPanel {
 
 enum IndicatorStyle: Int {
   case flat, glossy
+}
 
-  /// Both capsules keep a 9 pt margin, so the gap to the pointer is the same.
-  var canvas: NSSize { NSSize(width: self == .flat ? 86 : 61, height: 44) }
+enum IndicatorContent: Int {
+  case textAndCheck, checkOnly
+
+  /// Both styles share the footprint of their content: 68 × 24 with text, 43 × 24 for a lone
+  /// check. The 9 pt side margins keep the gap to the pointer the same for both.
+  var canvas: NSSize { NSSize(width: (self == .textAndCheck ? 68 : 43) + 18, height: 44) }
 
   /// Where the eye finds the middle of the capsule. In "已复制 ✓" the word outweighs the thin
   /// check, so it sits just right of the word's center (37) and left of the capsule's (43).
   /// A lone check is centered.
-  var visualCenter: CGFloat { self == .flat ? 40 : 30.5 }
+  var visualCenter: CGFloat { self == .textAndCheck ? 40 : 30.5 }
 }
 
 /// Draws the capsule on a flipped canvas. Shared by the indicator and the settings sample.
@@ -57,7 +62,12 @@ struct CapsulePainter {
   var elapsed = CapsulePainter.settled
   var dark: Bool
   var style: IndicatorStyle
-  var scale: CGFloat
+  var content: IndicatorContent = .textAndCheck
+  var size: CGFloat = 1
+  var backingScale: CGFloat
+
+  /// One device pixel in base coordinates, so hairlines stay crisp at every size and density.
+  private var pixel: CGFloat { 1 / (backingScale * size) }
 
   private func progress(_ start: CGFloat, _ duration: CGFloat) -> CGFloat {
     let t = max(0, min(1, (elapsed - start) / duration))
@@ -68,7 +78,8 @@ struct CapsulePainter {
     NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
   }
 
-  private func stroke(from start: NSPoint, size: CGFloat, width: CGFloat, color: NSColor) {
+  /// A small check beside the word, drawn with the original two strokes.
+  private func textCheck(from start: NSPoint, size: CGFloat, width: CGFloat, color: NSColor) {
     let pen = 3 * progress(95, 105)
     guard pen > 0 else { return }
     let path = NSBezierPath()
@@ -82,30 +93,64 @@ struct CapsulePainter {
     path.stroke()
   }
 
+  /// A centered check whose drawn bounds are `width` × `height` before the round pen.
+  private func centeredCheck(center: NSPoint, color: NSColor, drop: CGFloat = 0) {
+    let pen = 3 * progress(95, 105)
+    guard pen > 0 else { return }
+    let width: CGFloat = 10
+    let height: CGFloat = 7
+    let start = NSPoint(x: center.x - width / 2, y: center.y + drop)
+    let bend = NSPoint(x: start.x + width * 0.35, y: start.y + height / 2)
+    let end = NSPoint(x: start.x + width, y: start.y - height / 2)
+    let path = NSBezierPath()
+    path.move(to: start)
+    if pen <= 1 {
+      let t = min(1, pen)
+      path.line(to: NSPoint(x: start.x + (bend.x - start.x) * t,
+                            y: start.y + (bend.y - start.y) * t))
+    } else {
+      path.line(to: bend)
+      let t = min(1, (pen - 1) / 2)
+      path.line(to: NSPoint(x: bend.x + (end.x - bend.x) * t,
+                            y: bend.y + (end.y - bend.y) * t))
+    }
+    path.lineWidth = 2
+    path.lineCapStyle = .round
+    path.lineJoinStyle = .round
+    color.setStroke()
+    path.stroke()
+  }
+
   private func drawFlat(_ rect: NSRect, exit: CGFloat) {
     let shape = capsule(rect)
     NSColor.hex(dark ? 0x0a0a0a : 0xffffff).setFill()
     shape.fill()
     NSColor.hex(dark ? 0x444444 : 0xd4d4d4).setStroke()
-    shape.lineWidth = 1 / scale
+    shape.lineWidth = pixel
     shape.stroke()
 
     shape.addClip()
-    let ink = NSColor.hex(dark ? 0xededed : 0x171717)
-    let font = NSFont.systemFont(ofSize: 11.5)
-    let offset = -5 * (1 - progress(18, 130)) + 5 * progress(610, 125)
-    for (i, glyph) in ["已", "复", "制"].enumerated() {
-      let enter = progress(18 + CGFloat(i) * 23, 86)
-      let leave = progress(610 + CGFloat(i) * 20, 67)
-      let color = ink.withAlphaComponent(enter * (1 - leave))
-      let position = NSPoint(x: 20 + CGFloat(i) * 11.5 + offset, y: 14)
-      (glyph as NSString).draw(at: position, withAttributes: [.font: font, .foregroundColor: color])
+    let check = NSColor.hex(dark ? 0x00dc82 : 0x008a4e)
+    switch content {
+    case .textAndCheck:
+      let ink = NSColor.hex(dark ? 0xededed : 0x171717)
+      let font = NSFont.systemFont(ofSize: 11.5)
+      let offset = -5 * (1 - progress(18, 130)) + 5 * progress(610, 125)
+      for (i, glyph) in ["已", "复", "制"].enumerated() {
+        let enter = progress(18 + CGFloat(i) * 23, 86)
+        let leave = progress(610 + CGFloat(i) * 20, 67)
+        let color = ink.withAlphaComponent(enter * (1 - leave))
+        let position = NSPoint(x: 20 + CGFloat(i) * 11.5 + offset, y: 14)
+        (glyph as NSString).draw(at: position, withAttributes: [.font: font, .foregroundColor: color])
+      }
+      textCheck(from: NSPoint(x: 59 + 9 * exit, y: 22), size: 2.5, width: 1.45, color: check)
+    case .checkOnly:
+      centeredCheck(center: NSPoint(x: rect.midX, y: rect.midY), color: check)
     }
-    stroke(from: NSPoint(x: 59 + 9 * exit, y: 22), size: 2.5, width: 1.45, color: .hex(dark ? 0x00dc82 : 0x008a4e))
   }
 
-  /// The green glass capsule from the app icon, holding only a check.
-  private func drawGlossy(_ rect: NSRect) {
+  /// The green glass capsule from the app icon, with optional dark forest text.
+  private func drawGlossy(_ rect: NSRect, exit: CGFloat) {
     // Scales with the height, so the shadow stays on the canvas while moving.
     let k = rect.height / 24
     NSGraphicsContext.saveGraphicsState()
@@ -118,7 +163,7 @@ struct CapsulePainter {
     capsule(rect).fill()
     NSGraphicsContext.restoreGraphicsState()
 
-    let inside = rect.insetBy(dx: 1 / scale, dy: 1 / scale)
+    let inside = rect.insetBy(dx: pixel, dy: pixel)
     capsule(inside).addClip()
     let glass = NSGradient(colors: [NSColor.hex(0x8bcca4), NSColor.hex(0x70bd8e), NSColor.hex(0x55aa88)])
     glass?.draw(from: NSPoint(x: inside.minX, y: inside.midY - inside.width * 0.23),
@@ -131,14 +176,36 @@ struct CapsulePainter {
     NSColor.white.withAlphaComponent(0.3).setStroke()
     rim.stroke()
 
-    // A soft lip lifts the check off the glass.
     let lip = NSColor.hex(0x1f6347)
-    let layers: [(CGFloat, NSColor)] = [
-      (1.3, lip.withAlphaComponent(0.16)), (0.7, lip.withAlphaComponent(0.3)), (0, NSColor.hex(0xf6fcf8))
-    ]
-    for (drop, color) in layers {
-      stroke(from: NSPoint(x: rect.midX - 6.4 * k, y: rect.midY + (0.2 + drop) * k),
-             size: 4.2 * k, width: 3 * k, color: color)
+    switch content {
+    case .textAndCheck:
+      let forest = NSColor.hex(0x1b4332)
+      let font = NSFont.systemFont(ofSize: 11.5)
+      let offset = -5 * (1 - progress(18, 130)) + 5 * progress(610, 125)
+      for (i, glyph) in ["已", "复", "制"].enumerated() {
+        let enter = progress(18 + CGFloat(i) * 23, 86)
+        let leave = progress(610 + CGFloat(i) * 20, 67)
+        let color = forest.withAlphaComponent(enter * (1 - leave))
+        let position = NSPoint(x: 20 + CGFloat(i) * 11.5 + offset, y: 14)
+        (glyph as NSString).draw(at: position, withAttributes: [.font: font, .foregroundColor: color])
+      }
+      // A soft lip lifts the check off the glass.
+      let layers: [(CGFloat, NSColor)] = [
+        (0.8, lip.withAlphaComponent(0.16)), (0.4, lip.withAlphaComponent(0.3)),
+        (0, NSColor.hex(0xf6fcf8))
+      ]
+      for (drop, color) in layers {
+        textCheck(from: NSPoint(x: 59 + 9 * exit, y: 22 + drop), size: 2.5, width: 1.45, color: color)
+      }
+    case .checkOnly:
+      let center = NSPoint(x: rect.midX, y: rect.midY)
+      let layers: [(CGFloat, NSColor)] = [
+        (1.1, lip.withAlphaComponent(0.16)), (0.55, lip.withAlphaComponent(0.3)),
+        (0, NSColor.hex(0xf6fcf8))
+      ]
+      for (drop, color) in layers {
+        centeredCheck(center: center, color: color, drop: drop)
+      }
     }
   }
 
@@ -146,13 +213,14 @@ struct CapsulePainter {
     let u = 1 - min(elapsed / 165, 1)
     let open = 1 - u * u * u
     let exit = progress(610, 170)
-    let travel = style.canvas.width - 30
+    let travel = content.canvas.width - 30
     let left = 5 + 4 * open + travel * exit
     let right = 21 + travel * open + 4 * exit
     let h = 12 + 12 * (open - exit)
     let rect = NSRect(x: left, y: 22 - h / 2, width: right - left, height: h)
     NSGraphicsContext.saveGraphicsState()
-    if style == .glossy { drawGlossy(rect) } else { drawFlat(rect, exit: exit) }
+    NSGraphicsContext.current?.cgContext.scaleBy(x: size, y: size)
+    if style == .glossy { drawGlossy(rect, exit: exit) } else { drawFlat(rect, exit: exit) }
     NSGraphicsContext.restoreGraphicsState()
   }
 }
@@ -162,10 +230,13 @@ private final class ConfirmationView: NSView {
   var elapsed: CGFloat = 0
   var dark = false
   var style = IndicatorStyle.flat
+  var content = IndicatorContent.textAndCheck
+  var size: CGFloat = 1
 
   override func draw(_ dirtyRect: NSRect) {
     NSGraphicsContext.current?.cgContext.clear(bounds)
-    CapsulePainter(elapsed: elapsed, dark: dark, style: style, scale: window?.backingScaleFactor ?? 1).draw()
+    CapsulePainter(elapsed: elapsed, dark: dark, style: style, content: content, size: size,
+                   backingScale: window?.backingScaleFactor ?? 1).draw()
   }
 }
 
@@ -173,9 +244,15 @@ private final class ConfirmationView: NSView {
 final class CopyIndicator: NSObject {
   private let view = ConfirmationView(frame: NSRect(x: 0, y: 0, width: 86, height: 44))
   private let panel: NSPanel
-  private var timer: Timer?
+  private var frameTimer: Timer?
+  private var wakeTimer: Timer?
   private var start: CFTimeInterval = 0
+  private var refreshRate = 60
+  private var opacity: CGFloat = 0.9
   private var reduced = false
+
+  private enum Wake { case dismiss, resume }
+  private var pendingWake = Wake.dismiss
 
   override init() {
     panel = IndicatorPanel(contentRect: NSRect(x: 0, y: 0, width: 86, height: 44),
@@ -196,7 +273,12 @@ final class CopyIndicator: NSObject {
   func show() {
     dismiss()
     let mouse = NSEvent.mouseLocation
-    guard let area = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })?.frame else { return }
+    guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) else { return }
+    let area = screen.frame
+    let content = Preferences.content
+    let magnification = CGFloat(Preferences.size) / 100
+    let canvas = NSSize(width: content.canvas.width * magnification,
+                        height: content.canvas.height * magnification)
     let position = Preferences.position
     let offset = cursorCenterOffset()
     var anchor = mouse
@@ -205,19 +287,25 @@ final class CopyIndicator: NSObject {
     case .left, .right: anchor.y -= offset.y // Screen Y increases upward; cursor rows run downward.
     case .above, .below: anchor.x += offset.x
     }
-    let style = Preferences.style
-    let origin = position.origin(for: anchor, size: style.canvas, center: style.visualCenter, in: area)
-    panel.setFrame(NSRect(origin: origin, size: style.canvas), display: false)
-    view.style = style
+    let origin = position.origin(for: anchor, size: canvas,
+                                 center: content.visualCenter * magnification, in: area)
+    panel.setFrame(NSRect(origin: origin, size: canvas), display: false)
+    view.style = Preferences.style
+    view.content = content
+    view.size = magnification
+    opacity = CGFloat(Preferences.opacity) / 100
     view.dark = panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let fps = screen.maximumFramesPerSecond
+    refreshRate = min(144, max(30, fps > 0 ? fps : 60))
     start = CACurrentMediaTime()
     update(0)
     panel.orderFrontRegardless()
-    let timer = Timer(timeInterval: reduced ? 0.78 : 1.0 / 60, target: self, selector: #selector(tick(_:)),
-                      userInfo: nil, repeats: !reduced)
-    RunLoop.main.add(timer, forMode: .common)
-    self.timer = timer
+    if reduced {
+      scheduleWake(after: 0.78, for: .dismiss)
+    } else {
+      startFrameTimer()
+    }
   }
 
   /// Center of mass of the cursor relative to its hotspot, ignoring padding and faint shadows.
@@ -239,21 +327,72 @@ final class CopyIndicator: NSObject {
                    y: y / count * image.size.height / CGFloat(cg.height) - cursor.hotSpot.y)
   }
 
-  @objc private func tick(_ sender: Timer) {
-    guard timer === sender else { return }
+  private func startFrameTimer() {
+    frameTimer?.invalidate()
+    let timer = Timer(timeInterval: 1.0 / Double(refreshRate), target: self,
+                      selector: #selector(frameTick(_:)), userInfo: nil, repeats: true)
+    timer.tolerance = 0
+    RunLoop.main.add(timer, forMode: .common)
+    frameTimer = timer
+  }
+
+  private func scheduleWake(after delay: TimeInterval, for wake: Wake) {
+    wakeTimer?.invalidate()
+    pendingWake = wake
+    let timer = Timer(timeInterval: max(0, delay), target: self,
+                      selector: #selector(wakeFired(_:)), userInfo: nil, repeats: false)
+    timer.tolerance = 0
+    RunLoop.main.add(timer, forMode: .common)
+    wakeTimer = timer
+  }
+
+  @objc private func wakeFired(_ sender: Timer) {
+    guard wakeTimer === sender else { return }
+    wakeTimer = nil
+    switch pendingWake {
+    case .dismiss: dismiss()
+    case .resume: resumeAfterHold()
+    }
+  }
+
+  @objc private func frameTick(_ sender: Timer) {
+    guard frameTimer === sender else { return }
     let ms = CGFloat((CACurrentMediaTime() - start) * 1000)
-    if reduced || ms >= 780 { dismiss() } else { update(ms) }
+    if ms >= 780 {
+      dismiss()
+      return
+    }
+    update(ms)
+    if ms >= 200 && ms < 610 {
+      // The capsule is held still; sleep until the exit starts.
+      frameTimer?.invalidate()
+      frameTimer = nil
+      scheduleWake(after: Double(610 - ms) / 1000, for: .resume)
+    }
+  }
+
+  private func resumeAfterHold() {
+    let ms = CGFloat((CACurrentMediaTime() - start) * 1000)
+    if ms >= 780 {
+      dismiss()
+      return
+    }
+    update(max(610, ms))
+    startFrameTimer()
   }
 
   private func update(_ ms: CGFloat) {
     view.elapsed = reduced ? 200 : ms
-    panel.alphaValue = reduced ? 1 : min(1, min(ms / 68, (780 - ms) / 102))
+    let fade = reduced ? 1 : min(1, min(ms / 68, (780 - ms) / 102))
+    panel.alphaValue = fade * opacity
     view.needsDisplay = true
   }
 
   func dismiss() {
-    timer?.invalidate()
-    timer = nil
+    frameTimer?.invalidate()
+    frameTimer = nil
+    wakeTimer?.invalidate()
+    wakeTimer = nil
     panel.orderOut(nil)
   }
 }

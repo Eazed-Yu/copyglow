@@ -26,7 +26,14 @@ enum Preferences {
   private static let enabledKey = "enabled"
   private static let positionKey = "position"
   private static let styleKey = "style"
+  private static let contentKey = "content"
+  private static let sizeKey = "size"
+  private static let opacityKey = "opacity"
   private static let appearanceKey = "appearance"
+
+  static let sizeRange = 75...200
+  static let opacityRange = 50...100
+  private static let step = 5
 
   enum Theme: Int {
     case system, light, dark
@@ -45,6 +52,37 @@ enum Preferences {
   static var style: IndicatorStyle {
     get { IndicatorStyle(rawValue: defaults.integer(forKey: styleKey)) ?? .flat }
     set { defaults.set(newValue.rawValue, forKey: styleKey) }
+  }
+
+  /// Older settings predate the content option: derive it once from the style (flat had text,
+  /// glossy was check-only) and store it so content and style stay independent.
+  static var content: IndicatorContent {
+    get {
+      if let raw = defaults.object(forKey: contentKey) as? Int,
+         let value = IndicatorContent(rawValue: raw) {
+        return value
+      }
+      let derived: IndicatorContent = style == .flat ? .textAndCheck : .checkOnly
+      defaults.set(derived.rawValue, forKey: contentKey)
+      return derived
+    }
+    set { defaults.set(newValue.rawValue, forKey: contentKey) }
+  }
+
+  static var size: Int {
+    get { stepped(defaults.object(forKey: sizeKey) as? Int ?? 100, in: sizeRange) }
+    set { defaults.set(stepped(newValue, in: sizeRange), forKey: sizeKey) }
+  }
+
+  static var opacity: Int {
+    get { stepped(defaults.object(forKey: opacityKey) as? Int ?? 90, in: opacityRange) }
+    set { defaults.set(stepped(newValue, in: opacityRange), forKey: opacityKey) }
+  }
+
+  private static func stepped(_ value: Int, in range: ClosedRange<Int>) -> Int {
+    let clamped = min(max(value, range.lowerBound), range.upperBound)
+    let offset = clamped - range.lowerBound
+    return range.lowerBound + Int((Double(offset) / Double(step)).rounded()) * step
   }
 
   static var theme: Theme {
@@ -96,18 +134,21 @@ private struct Palette {
   }
 }
 
-/// A still of the feedback capsule, in the selected style.
+/// A still of the feedback capsule, in the selected style, content, size and opacity.
 private final class CapsuleSample: NSView {
   override var isFlipped: Bool { true }
-  // Leaves room for the shadow. The canvas margin on the left is trimmed to line up with the title.
-  override var intrinsicContentSize: NSSize { NSSize(width: 77, height: 34) }
+  // Fixed to the largest (200%) text sample so the hero does not jump while dragging size.
+  override var intrinsicContentSize: NSSize { NSSize(width: 154, height: 68) }
 
   override func draw(_ dirtyRect: NSRect) {
     let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let canvas = NSAffineTransform()
-    canvas.translateX(by: -9, yBy: -5)
-    canvas.concat()
-    CapsulePainter(dark: dark, style: Preferences.style, scale: window?.backingScaleFactor ?? 1).draw()
+    let size = CGFloat(Preferences.size) / 100
+    // Trim the 9 pt left margin to line up with the title and center vertically at any size.
+    if let context = NSGraphicsContext.current?.cgContext {
+      context.translateBy(x: -9 * size, y: bounds.midY - 22 * size)
+    }
+    CapsulePainter(dark: dark, style: Preferences.style, content: Preferences.content,
+                   size: size, backingScale: window?.backingScaleFactor ?? 1).draw()
   }
 }
 
@@ -250,6 +291,12 @@ final class SettingsWindow: NSWindow {
                                                    trackingMode: .selectOne, target: nil, action: nil)
   private let styleControl = NSSegmentedControl(labels: ["简约", "拟物"],
                                                 trackingMode: .selectOne, target: nil, action: nil)
+  private let contentControl = NSSegmentedControl(labels: ["文字和对勾", "仅对勾"],
+                                                  trackingMode: .selectOne, target: nil, action: nil)
+  private let sizeSlider = NSSlider(value: 100, minValue: 75, maxValue: 200, target: nil, action: nil)
+  private let sizeValue = NSTextField(labelWithString: "100%")
+  private let opacitySlider = NSSlider(value: 90, minValue: 50, maxValue: 100, target: nil, action: nil)
+  private let opacityValue = NSTextField(labelWithString: "90%")
   private let sample = CapsuleSample()
   private let autostartToggle = FlatSwitch()
   private let autostartHint: NSTextField
@@ -261,7 +308,7 @@ final class SettingsWindow: NSWindow {
     self.onEnabledChange = onEnabledChange
     self.preview = preview
     self.autostartHint = NSTextField(labelWithString: "登录 macOS 时在菜单栏静默运行")
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 460),
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 650),
                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                backing: .buffered, defer: false)
     title = "CopyGlow 设置"
@@ -278,6 +325,7 @@ final class SettingsWindow: NSWindow {
     titleRow.spacing = 8
     titleRow.alignment = .centerY
     sample.setAccessibilityElement(false)
+    sample.wantsLayer = true
     let heroText = NSStackView(views: [titleRow, sample])
     heroText.orientation = .vertical
     heroText.alignment = .leading
@@ -294,7 +342,7 @@ final class SettingsWindow: NSWindow {
 
     let enabledText = NSStackView(views: [
       label("启用复制提示", size: 13, weight: .medium),
-      label("在鼠标旁显示「已复制 ✓」", size: 11, color: Palette.dynamic(\.muted))
+      label("在鼠标旁显示复制提示", size: 11, color: Palette.dynamic(\.muted))
     ])
     enabledText.orientation = .vertical
     enabledText.alignment = .leading
@@ -320,13 +368,33 @@ final class SettingsWindow: NSWindow {
     styleControl.action = #selector(changeStyle(_:))
     let styleText = NSStackView(views: [
       label("提示样式", size: 13, weight: .medium),
-      label("黑白文字胶囊或绿色对勾胶囊", size: 11, color: Palette.dynamic(\.muted))
+      label("简约黑白边框或拟物绿色玻璃", size: 11, color: Palette.dynamic(\.muted))
     ])
     styleText.orientation = .vertical
     styleText.alignment = .leading
     styleText.spacing = 2
     let styleRow = NSStackView(views: [styleText, NSView(), styleControl])
     styleRow.alignment = .centerY
+
+    contentControl.setAccessibilityLabel("提示内容")
+    contentControl.target = self
+    contentControl.action = #selector(changeContent(_:))
+    let contentText = NSStackView(views: [
+      label("提示内容", size: 13, weight: .medium),
+      label("是否显示「已复制」", size: 11, color: Palette.dynamic(\.muted))
+    ])
+    contentText.orientation = .vertical
+    contentText.alignment = .leading
+    contentText.spacing = 2
+    let contentRow = NSStackView(views: [contentText, NSView(), contentControl])
+    contentRow.alignment = .centerY
+
+    let sizeRow = sliderRow(title: "提示大小", hint: "相对默认尺寸，每次 5%",
+                            slider: sizeSlider, value: sizeValue,
+                            action: #selector(changeSize(_:)))
+    let opacityRow = sliderRow(title: "不透明度", hint: "提示整体不透明度，每次 5%",
+                               slider: opacitySlider, value: opacityValue,
+                               action: #selector(changeOpacity(_:)))
 
     autostartToggle.setAccessibilityLabel("开机自动启动")
     autostartToggle.target = self
@@ -360,7 +428,7 @@ final class SettingsWindow: NSWindow {
     themeRow.alignment = .centerY
 
     let card = CardView()
-    let rows = [enabledRow, autostartRow, themeRow, positionRow, styleRow]
+    let rows = [enabledRow, autostartRow, themeRow, positionRow, styleRow, contentRow, sizeRow, opacityRow]
     for (index, row) in rows.enumerated() {
       row.translatesAutoresizingMaskIntoConstraints = false
       card.addSubview(row)
@@ -387,7 +455,7 @@ final class SettingsWindow: NSWindow {
       hero.topAnchor.constraint(equalTo: root.topAnchor, constant: 34),
       hero.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
       hero.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-      hero.heightAnchor.constraint(equalToConstant: 84),
+      hero.heightAnchor.constraint(equalToConstant: 100),
       heroRow.leadingAnchor.constraint(equalTo: hero.leadingAnchor),
       heroRow.trailingAnchor.constraint(equalTo: hero.trailingAnchor),
       heroRow.centerYAnchor.constraint(equalTo: hero.centerYAnchor),
@@ -408,8 +476,43 @@ final class SettingsWindow: NSWindow {
     enabledToggle.state = Preferences.enabled ? .on : .off
     positionControl.selectedSegment = Preferences.position.rawValue
     styleControl.selectedSegment = Preferences.style.rawValue
+    contentControl.selectedSegment = Preferences.content.rawValue
+    sizeSlider.doubleValue = Double(Preferences.size)
+    sizeValue.stringValue = "\(Preferences.size)%"
+    opacitySlider.doubleValue = Double(Preferences.opacity)
+    opacityValue.stringValue = "\(Preferences.opacity)%"
+    sample.alphaValue = CGFloat(Preferences.opacity) / 100
     statusPill.isLive = Preferences.enabled
     refreshAutostart()
+    sample.needsDisplay = true
+  }
+
+  private func sliderRow(title: String, hint: String, slider: NSSlider, value: NSTextField,
+                         action: Selector) -> NSStackView {
+    slider.target = self
+    slider.action = action
+    slider.isContinuous = true
+    slider.setAccessibilityLabel(title)
+    slider.translatesAutoresizingMaskIntoConstraints = false
+    slider.widthAnchor.constraint(equalToConstant: 120).isActive = true
+    value.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    value.textColor = Palette.dynamic(\.muted)
+    value.alignment = .right
+    value.translatesAutoresizingMaskIntoConstraints = false
+    value.widthAnchor.constraint(equalToConstant: 36).isActive = true
+    let control = NSStackView(views: [slider, value])
+    control.spacing = 8
+    control.alignment = .centerY
+    let text = NSStackView(views: [
+      label(title, size: 13, weight: .medium),
+      label(hint, size: 11, color: Palette.dynamic(\.muted))
+    ])
+    text.orientation = .vertical
+    text.alignment = .leading
+    text.spacing = 2
+    let row = NSStackView(views: [text, NSView(), control])
+    row.alignment = .centerY
+    return row
   }
 
   private func refreshAutostart() {
@@ -461,6 +564,33 @@ final class SettingsWindow: NSWindow {
 
   @objc private func changeStyle(_ sender: NSSegmentedControl) {
     Preferences.style = IndicatorStyle(rawValue: sender.selectedSegment) ?? .flat
+    sample.needsDisplay = true
+    preview()
+  }
+
+  @objc private func changeContent(_ sender: NSSegmentedControl) {
+    Preferences.content = IndicatorContent(rawValue: sender.selectedSegment) ?? .textAndCheck
+    sample.needsDisplay = true
+    preview()
+  }
+
+  @objc private func changeSize(_ sender: NSSlider) {
+    let size = Int((sender.doubleValue / 5).rounded()) * 5
+    sender.doubleValue = Double(size)
+    guard size != Preferences.size else { return }
+    Preferences.size = size
+    sizeValue.stringValue = "\(Preferences.size)%"
+    sample.needsDisplay = true
+    preview()
+  }
+
+  @objc private func changeOpacity(_ sender: NSSlider) {
+    let opacity = Int((sender.doubleValue / 5).rounded()) * 5
+    sender.doubleValue = Double(opacity)
+    guard opacity != Preferences.opacity else { return }
+    Preferences.opacity = opacity
+    opacityValue.stringValue = "\(Preferences.opacity)%"
+    sample.alphaValue = CGFloat(Preferences.opacity) / 100
     sample.needsDisplay = true
     preview()
   }

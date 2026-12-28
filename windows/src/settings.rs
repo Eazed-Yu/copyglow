@@ -27,9 +27,15 @@ const LEFT: i32 = 17;
 const ABOVE: i32 = 18;
 const BELOW: i32 = 19;
 const FLAT: i32 = 20;
-pub const GLOSSY: i32 = 21;
+const GLOSSY: i32 = 21;
+const TEXT: i32 = 22;
+const CHECK: i32 = 23;
+const SMALLER: i32 = 24;
+const LARGER: i32 = 25;
+const FADE: i32 = 26;
+pub const OPAQUE: i32 = 27;
 
-const LABELS: [&str; 12] = [
+const LABELS: [&str; 18] = [
     "预览提示",
     "启用复制提示",
     "开机自动启动",
@@ -42,14 +48,20 @@ const LABELS: [&str; 12] = [
     "下方",
     "简约",
     "拟物",
+    "文字和对勾",
+    "仅对勾",
+    "减小提示",
+    "放大提示",
+    "降低不透明度",
+    "提高不透明度",
 ];
 
 // Client coordinates in DIPs.
 const WIDTH: i32 = 424;
-const HEIGHT: i32 = 442;
-const CARD: [i32; 4] = [20, 114, 404, 404];
+const HEIGHT: i32 = 558;
+const CARD: [i32; 4] = [20, 114, 404, 520];
 const TRACK: [i32; 4] = [226, 244, 390, 274];
-const CONTROLS: [(i32, u32, [i32; 4]); 12] = [
+const CONTROLS: [(i32, u32, [i32; 4]); 18] = [
     (PREVIEW, WS_GROUP | WS_TABSTOP, [326, 43, 404, 73]),
     (
         TOGGLE,
@@ -82,6 +94,16 @@ const CONTROLS: [(i32, u32, [i32; 4]); 12] = [
         [265, 363, 326, 387],
     ),
     (GLOSSY, BS_AUTORADIOBUTTON as u32, [326, 363, 387, 387]),
+    (
+        TEXT,
+        WS_GROUP | BS_AUTORADIOBUTTON as u32,
+        [229, 421, 316, 445],
+    ),
+    (CHECK, BS_AUTORADIOBUTTON as u32, [316, 421, 387, 445]),
+    (SMALLER, WS_GROUP | WS_TABSTOP, [118, 479, 142, 503]),
+    (LARGER, WS_TABSTOP, [184, 479, 208, 503]),
+    (FADE, WS_GROUP | WS_TABSTOP, [297, 479, 321, 503]),
+    (OPAQUE, WS_TABSTOP, [363, 479, 387, 503]),
 ];
 
 #[derive(Clone, Copy)]
@@ -150,7 +172,8 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences, autostart: bool) {
         let r = scale.rect(bounds);
         let checked = id == SYSTEM + prefs.theme as i32
             || id == RIGHT + prefs.position as i32
-            || id == FLAT + prefs.style as i32;
+            || id == FLAT + prefs.style as i32
+            || id == if prefs.text { TEXT } else { CHECK };
         let label = wide(LABELS[(id - PREVIEW) as usize]);
         let button = CreateWindowExW(
             0,
@@ -195,10 +218,21 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences, autostart: bool) {
     SendMessageW(tip, TTM_ADDTOOLW, 0, &tool as *const _ as isize);
 }
 
-pub unsafe fn read(hwnd: HWND) -> Preferences {
+pub unsafe fn read(hwnd: HWND, previous: Preferences, id: i32) -> Preferences {
     let checked = |id| SendDlgItemMessageW(hwnd, id, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
     Preferences {
         enabled: checked(TOGGLE),
+        text: checked(TEXT),
+        size: match id {
+            SMALLER => (previous.size - 5).max(75),
+            LARGER => (previous.size + 5).min(200),
+            _ => previous.size,
+        },
+        opacity: match id {
+            FADE => (previous.opacity - 5).max(50),
+            OPAQUE => (previous.opacity + 5).min(100),
+            _ => previous.opacity,
+        },
         style: if checked(GLOSSY) {
             Style::Glossy
         } else {
@@ -411,7 +445,13 @@ unsafe fn present(dc: HDC, r: RECT, dpi: u32, paint: impl FnMut(&mut Frame<'_>))
     ) != 0
 }
 
-fn draw_settings(frame: &mut Frame<'_>, c: Palette, style: Style, enabled: bool, status: &str) {
+fn draw_settings(
+    frame: &mut Frame<'_>,
+    c: Palette,
+    prefs: Preferences,
+    enabled: bool,
+    status: &str,
+) {
     let normal = Font::ui(11.);
     let medium = Font::ui(13.).weight(FontWeight::MEDIUM);
     frame.rect(frame.bounds(), Color::hex(c.bg));
@@ -438,7 +478,9 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, style: Style, enabled: bool,
         false,
     );
     // A still of the feedback capsule, in the selected style.
-    crate::feedback::sample(frame, (20., 64.), c.dark, style);
+    frame.with_fade(Color::hex(c.bg), prefs.opacity as f32 / 100., |frame| {
+        crate::feedback::sample(frame, c.dark, prefs);
+    });
     panel(frame, rect(CARD), 8., c.card, c.border);
     frame.rect(rect([34, 172, 390, 173]), Color::hex(c.divider));
     frame.rect(rect([34, 230, 390, 231]), Color::hex(c.divider));
@@ -489,15 +531,57 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, style: Style, enabled: bool,
     label(
         frame,
         rect([34, 375, 210, 393]),
-        "黑白文字胶囊或绿色对勾胶囊",
+        "黑白细边框或绿色立体胶囊",
         normal,
         c.muted,
         false,
     );
     panel(frame, rect([262, 360, 390, 390]), 6., c.track, c.border);
+    for y in [404, 462] {
+        frame.rect(rect([34, y, 390, y + 1]), Color::hex(c.divider));
+    }
     label(
         frame,
-        rect([20, 414, 404, 432]),
+        rect([34, 413, 210, 433]),
+        "提示内容",
+        medium,
+        c.text,
+        false,
+    );
+    label(
+        frame,
+        rect([34, 433, 210, 451]),
+        "是否显示「已复制」",
+        normal,
+        c.muted,
+        false,
+    );
+    panel(frame, rect([226, 418, 390, 448]), 6., c.track, c.border);
+    for (left, x, title, value) in [
+        (34, 115, "提示大小", prefs.size),
+        (226, 294, "不透明度", prefs.opacity),
+    ] {
+        label(
+            frame,
+            rect([left, 476, x, 506]),
+            title,
+            medium,
+            c.text,
+            false,
+        );
+        panel(frame, rect([x, 476, x + 96, 506]), 6., c.track, c.border);
+        label(
+            frame,
+            rect([x + 27, 479, x + 69, 503]),
+            &format!("{value}%"),
+            Font::ui(12.),
+            c.text,
+            true,
+        );
+    }
+    label(
+        frame,
+        rect([20, 530, 404, 548]),
         status,
         normal,
         c.muted,
@@ -505,13 +589,13 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, style: Style, enabled: bool,
     );
 }
 
-pub unsafe fn paint(hwnd: HWND, c: Palette, style: Style, enabled: bool, status: &str) {
+pub unsafe fn paint(hwnd: HWND, c: Palette, prefs: Preferences, enabled: bool, status: &str) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut ps);
     let mut client = RECT::default();
     GetClientRect(hwnd, &mut client);
     present(dc, client, GetDpiForWindow(hwnd), |frame| {
-        draw_settings(frame, c, style, enabled, status)
+        draw_settings(frame, c, prefs, enabled, status)
     });
     EndPaint(hwnd, &ps);
 }
@@ -519,14 +603,18 @@ pub unsafe fn paint(hwnd: HWND, c: Palette, style: Style, enabled: bool, status:
 pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
     let header = &*(lp as *const NMHDR);
     let id = header.idFrom as i32;
-    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=GLOSSY).contains(&id) {
+    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=OPAQUE).contains(&id) {
         return 0;
     }
     let draw = &*(lp as *const NMCUSTOMDRAW);
     if draw.dwDrawStage != CDDS_PREPAINT {
         return CDRF_DODEFAULT as isize;
     }
-    let title = LABELS[(id - PREVIEW) as usize];
+    let title = match id {
+        SMALLER | FADE => "−",
+        LARGER | OPAQUE => "+",
+        _ => LABELS[(id - PREVIEW) as usize],
+    };
     let down = draw.uItemState & CDIS_SELECTED != 0;
     let hot = draw.uItemState & CDIS_HOT != 0;
     let checked = SendMessageW(header.hwndFrom, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
@@ -537,7 +625,7 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
         let medium = Font::ui(12.).weight(FontWeight::MEDIUM);
         if id == TOGGLE || id == AUTOSTART {
             let subtitle = if id == TOGGLE {
-                "在鼠标旁显示「已复制 ✓」"
+                "在鼠标旁显示复制成功提示"
             } else {
                 "登录 Windows 时在托盘静默运行"
             };
@@ -545,7 +633,7 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
             if id == TOGGLE {
                 // The first row overlaps the card's rounded top corners.
                 frame.rect(bounds, Color::hex(c.bg));
-                let card = Rect::new(-2., -2., 384., 290.);
+                let card = Rect::new(-2., -2., 384., 406.);
                 panel(frame, card, 8., c.card, c.border);
             }
             label(
@@ -623,7 +711,11 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
                 bounds,
                 title,
                 font,
-                if checked || hot { c.text } else { c.muted },
+                if checked || hot || id >= SMALLER {
+                    c.text
+                } else {
+                    c.muted
+                },
                 true,
             );
         }

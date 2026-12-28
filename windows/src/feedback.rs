@@ -1,5 +1,5 @@
 //! Capture the pointer once, so moving it never drags a confirmation across the screen.
-use crate::preferences::{Position, Style};
+use crate::preferences::{Position, Preferences, Style};
 use cpui_render::{
     Color, ColorStop, Font, Frame, GradientShape, LineCap, LineJoin, Path, Rect, Snapshot, Stroke,
     StrokeStyle,
@@ -15,12 +15,12 @@ use windows_sys::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
+        System::Threading::*,
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },
 };
 
 const LIFETIME: u128 = 780;
-const TIMER: usize = 1;
 const HEIGHT: f32 = 44.;
 const HOLD: u128 = 200;
 const EXIT: u128 = 610;
@@ -28,18 +28,19 @@ const EXIT: u128 = 610;
 struct Playback {
     start: Instant,
     dark: bool,
-    style: Style,
+    prefs: Preferences,
     at: POINT,
     scale: f32,
     animate: bool,
-    settled: Option<Snapshot>,
+    hz: u32,
+    surface: Option<Surface>,
 }
 
-thread_local! {
-    static FRAME: Cell<Option<Playback>> = const { Cell::new(None) };
+pub struct Feedback {
+    hwnd: HWND,
+    timer: HANDLE,
+    frame: Cell<Option<Playback>>,
 }
-
-pub struct Feedback(HWND);
 
 impl Feedback {
     pub fn new() -> Self {
@@ -63,11 +64,30 @@ impl Feedback {
                 null(),
             )
         };
-        Self(hwnd)
+        // A one-shot waitable timer avoids WM_TIMER's 10 ms minimum without changing
+        // the system timer resolution. Older Windows versions support the ordinary timer.
+        let timer = unsafe {
+            let create = |flags| CreateWaitableTimerExW(null(), null(), flags, TIMER_ALL_ACCESS);
+            let handle = create(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION);
+            if handle.is_null() {
+                create(0)
+            } else {
+                handle
+            }
+        };
+        Self {
+            hwnd,
+            timer,
+            frame: Cell::new(None),
+        }
     }
 
-    pub fn show(&self, dark: bool, position: Position, style: Style) {
-        if self.0.is_null() {
+    pub fn timer(&self) -> HANDLE {
+        self.timer
+    }
+
+    pub fn show(&self, dark: bool, prefs: Preferences) {
+        if self.hwnd.is_null() || self.timer.is_null() {
             return;
         }
         unsafe {
@@ -78,61 +98,124 @@ impl Feedback {
                 (&mut motion as *mut i32).cast(),
                 0,
             );
-            self.dismiss();
-            let Some((at, scale)) = pointer_position(position, style) else {
-                return;
-            };
-            FRAME.set(Some(Playback {
-                start: Instant::now(),
-                dark,
-                style,
-                at,
-                scale,
-                settled: None,
-                animate: motion != 0,
-            }));
-            if SetTimer(self.0, TIMER, 16, Some(tick)) == 0 {
+            let Some((at, scale, hz)) = pointer_position(prefs) else {
                 self.dismiss();
                 return;
-            }
-            tick(self.0, 0, 0, 0);
+            };
+            self.frame.set(Some(Playback {
+                start: Instant::now(),
+                dark,
+                prefs,
+                at,
+                scale,
+                hz,
+                surface: None,
+                animate: motion != 0,
+            }));
+            self.tick();
         }
     }
 
+    pub fn tick(&self) {
+        let Some(mut frame) = self.frame.take() else {
+            return;
+        };
+        let elapsed = frame.start.elapsed();
+        let ms = elapsed.as_millis();
+        if ms >= LIFETIME {
+            self.dismiss();
+            return;
+        }
+        let time = if frame.animate { ms } else { HOLD };
+        let pose = motion(time, frame.prefs.text);
+        let Some(image) = confirmation(
+            frame.scale,
+            frame.dark,
+            frame.prefs.style,
+            frame.prefs.text,
+            time,
+            &pose,
+        ) else {
+            self.dismiss();
+            return;
+        };
+        let alpha = ((pose.alpha as u32 * frame.prefs.opacity + 50) / 100) as u8;
+        unsafe {
+            if frame.surface.is_none() {
+                frame.surface = Surface::new(&image);
+            }
+            if !frame
+                .surface
+                .as_mut()
+                .is_some_and(|surface| surface.present(self.hwnd, frame.at, &image, alpha))
+            {
+                self.dismiss();
+                return;
+            }
+            if IsWindowVisible(self.hwnd) == 0 {
+                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+            // Keep the layered window intact throughout the hold. Schedule against elapsed
+            // time to skip missed frames instead of accumulating rendering latency.
+            let now = frame.start.elapsed().as_micros();
+            let next = next_frame(now, ms, frame.hz, frame.animate);
+            let due = -(next.saturating_sub(now).max(1) as i64 * 10);
+            if SetWaitableTimer(self.timer, &due, 0, None, null(), 0) == 0 {
+                self.dismiss();
+                return;
+            }
+        }
+        self.frame.set(Some(frame));
+    }
+
     pub fn dismiss(&self) {
-        if !self.0.is_null() {
-            unsafe {
-                hide(self.0);
+        self.frame.set(None);
+        unsafe {
+            if !self.timer.is_null() {
+                CancelWaitableTimer(self.timer);
+            }
+            if !self.hwnd.is_null() {
+                ShowWindow(self.hwnd, SW_HIDE);
             }
         }
     }
+}
+
+fn next_frame(now_us: u128, drawn_ms: u128, hz: u32, animate: bool) -> u128 {
+    if !animate {
+        return LIFETIME * 1000;
+    }
+    if (HOLD..EXIT).contains(&drawn_ms) {
+        return EXIT * 1000;
+    }
+    let hz = hz as u128;
+    let next = (now_us * hz / 1_000_000 + 1) * 1_000_000;
+    let limit = if drawn_ms < HOLD { HOLD } else { LIFETIME };
+    next.div_ceil(hz).min(limit * 1000)
 }
 
 impl Drop for Feedback {
     fn drop(&mut self) {
         self.dismiss();
-        if !self.0.is_null() {
-            unsafe {
-                DestroyWindow(self.0);
+        unsafe {
+            if !self.timer.is_null() {
+                CloseHandle(self.timer);
+            }
+            if !self.hwnd.is_null() {
+                DestroyWindow(self.hwnd);
             }
         }
     }
 }
 
-unsafe fn hide(hwnd: HWND) {
-    FRAME.set(None);
-    KillTimer(hwnd, TIMER);
-    ShowWindow(hwnd, SW_HIDE);
-}
-
-fn origin(point: POINT, area: RECT, scale: f32, position: Position, style: Style) -> POINT {
+fn origin(point: POINT, area: RECT, scale: f32, gap: i32, position: Position, text: bool) -> POINT {
     let px = |v: f32| (v * scale).round() as i32;
-    let (w, h, gap) = (px(width(style)), px(HEIGHT), px(20.));
+    let (w, h) = (px(width(text)), px(HEIGHT));
     let left = point.x - gap - w;
     let right = point.x + gap;
     let above = point.y - gap - h;
     let below = point.y + gap;
-    let (mut x, mut y) = (point.x - px(visual_center(style)), point.y - h / 2);
+    let (mut x, mut y) = (point.x - px(visual_center(text)), point.y - h / 2);
     match position {
         Position::Right => x = if right + w <= area.right { right } else { left },
         Position::Left => x = if left >= area.left { left } else { right },
@@ -163,11 +246,11 @@ struct Motion {
     alpha: u8,
 }
 
-fn motion(ms: u128, style: Style) -> Motion {
+fn motion(ms: u128, text: bool) -> Motion {
     // The leading edge moves first. The trailing edge catches up on exit.
     let open = 1. - (1. - (ms as f32 / 165.).min(1.)).powi(3);
     let exit = progress(ms, EXIT, 170.);
-    let travel = width(style) - 30.;
+    let travel = width(text) - 30.;
     let left = 5. + 4. * open + travel * exit;
     let right = 21. + travel * open + 4. * exit;
     let height = 12. + 12. * open - 12. * exit;
@@ -180,48 +263,62 @@ fn motion(ms: u128, style: Style) -> Motion {
 }
 
 /// Canvas width. Both capsules keep a 9 DIP margin, so the gap to the pointer is the same.
-fn width(style: Style) -> f32 {
-    match style {
-        Style::Flat => 86.,
-        Style::Glossy => 61.,
+fn width(text: bool) -> f32 {
+    if text {
+        86.
+    } else {
+        61.
     }
 }
 
 /// Where the eye finds the middle of the capsule. In "已复制 ✓" the word outweighs the thin check,
 /// so it sits just right of the word's center (37) and left of the capsule's (43). A lone check
 /// is centered.
-fn visual_center(style: Style) -> f32 {
-    match style {
-        Style::Flat => 40.,
-        Style::Glossy => 30.5,
+fn visual_center(text: bool) -> f32 {
+    if text {
+        40.
+    } else {
+        30.5
     }
 }
 
-fn confirmation(scale: f32, dark: bool, style: Style, ms: u128, m: &Motion) -> Option<Snapshot> {
+fn confirmation(
+    scale: f32,
+    dark: bool,
+    style: Style,
+    text: bool,
+    ms: u128,
+    m: &Motion,
+) -> Option<Snapshot> {
     crate::ui::draw(
-        (width(style) * scale).round() as i32,
+        (width(text) * scale).round() as i32,
         (HEIGHT * scale).round() as i32,
         scale,
-        |frame| match style {
-            Style::Flat => flat(frame, (0., 0.), m, dark, ms),
-            Style::Glossy => glossy(frame, m.body, m.check, dark),
-        },
+        |frame| paint(frame, m, dark, style, text, ms),
     )
 }
 
-/// The settled capsule with its top left corner at `at`, for the settings window.
-pub fn sample(frame: &mut Frame<'_>, at: (f32, f32), dark: bool, style: Style) {
-    let mut m = motion(HOLD, style);
-    let canvas = (at.0 - m.body.x, at.1 - m.body.y);
-    m.body = Rect::new(at.0, at.1, m.body.w, m.body.h);
-    match style {
-        Style::Flat => flat(frame, canvas, &m, dark, HOLD),
-        Style::Glossy => glossy(frame, m.body, m.check, dark),
-    }
+// Render at the selected size without changing the device scale of other controls.
+pub fn sample(frame: &mut Frame<'_>, dark: bool, prefs: Preferences) {
+    let dpi = frame.scale();
+    let scale = dpi * prefs.size as f32 / 100.;
+    let m = motion(HOLD, prefs.text);
+    let shift = (
+        (20. * dpi - m.body.x * scale).round() as i32,
+        (80. * dpi - 22. * scale).round() as i32,
+    );
+    let clip = (
+        0,
+        (52. * dpi) as i32,
+        (200. * dpi) as i32,
+        (114. * dpi) as i32,
+    );
+    frame.transformed(scale, shift, clip, |frame| {
+        paint(frame, &m, dark, prefs.style, prefs.text, HOLD);
+    });
 }
 
-/// The green glass capsule from the app icon, holding only a check.
-fn glossy(frame: &mut Frame<'_>, b: Rect, check: f32, dark: bool) {
+fn glossy(frame: &mut Frame<'_>, b: Rect, dark: bool) {
     let border = 1. / frame.scale();
     let inside = b.inset(border, border);
     // Everything scales with the height, so the shadow stays on the canvas while moving.
@@ -248,52 +345,61 @@ fn glossy(frame: &mut Frame<'_>, b: Rect, check: f32, dark: bool) {
     let rim = inside.inset(0.5, 0.5);
     let line = StrokeStyle::new(0.8);
     frame.stroke_rounded(rim, rim.h / 2., line, white.alpha(0.3), inside);
+}
 
-    if check > 0. {
+fn paint(frame: &mut Frame<'_>, m: &Motion, dark: bool, style: Style, text: bool, ms: u128) {
+    let b = m.body;
+    let border = 1. / frame.scale();
+    let inside = b.inset(border, border);
+    let (ink, check) = if style == Style::Glossy {
+        glossy(frame, b, dark);
+        (0x103e2d, 0xf6fcf8)
+    } else {
+        let (fill, edge, ink, check) = if dark {
+            (0x0a0a0a, 0x444444, 0xededed, 0x00dc82)
+        } else {
+            (0xffffff, 0xd4d4d4, 0x171717, 0x008a4e)
+        };
+        frame.rounded(b, b.h / 2., Color::hex(edge));
+        frame.rounded(inside, inside.h / 2., Color::hex(fill));
+        (ink, check)
+    };
+    if !text {
+        if m.check <= 0. {
+            return;
+        }
         let (cx, cy) = (b.x + b.w / 2., b.y + b.h / 2.);
-        let down = (check * 3.).min(1.);
-        let up = ((check * 3. - 1.) / 2.).max(0.);
+        let k = b.h / 24.;
+        let down = (m.check * 3.).min(1.);
+        let up = ((m.check * 3. - 1.) / 2.).max(0.);
         let mut mark = |drop: f32, color| {
-            let at = |x: f32, y: f32| (cx + x * k, cy + (y + drop) * k);
             let mut path = Path::new();
-            let (start, bend) = (at(-6.4, 0.2), at(-6.4 + 4.2 * down, 0.2 + 4.2 * down));
-            path.move_to(start.0, start.1).line_to(bend.0, bend.1);
+            let y = cy + drop * k;
+            path.move_to(cx - 5. * k, y)
+                .line_to(cx + (-5. + 3.3 * down) * k, y + 3.3 * down * k);
             if up > 0. {
-                let end = at(-2.2 + 8.6 * up, 4.4 - 8.8 * up);
-                path.line_to(end.0, end.1);
+                path.line_to(cx + (-1.7 + 6.7 * up) * k, y + (3.3 - 6.8 * up) * k);
             }
-            let pen = StrokeStyle::new(3. * k)
+            let pen = StrokeStyle::new(2. * k)
                 .cap(LineCap::Round)
                 .join(LineJoin::Round);
             frame.stroke_path(&path, pen, color, inside);
         };
-        // A soft lip lifts the check off the glass.
-        mark(1.3, Color::hex(0x1f6347).alpha(0.16));
-        mark(0.7, Color::hex(0x1f6347).alpha(0.3));
-        mark(0., Color::hex(0xf6fcf8));
+        if style == Style::Glossy {
+            mark(0.8, Color::hex(0x1f6347).alpha(0.35));
+        }
+        mark(0., Color::hex(check));
+        return;
     }
-}
-
-fn flat(frame: &mut Frame<'_>, canvas: (f32, f32), m: &Motion, dark: bool, ms: u128) {
-    let (fill, edge, ink, check) = if dark {
-        (0x0a0a0a, 0x444444, 0xededed, 0x00dc82)
-    } else {
-        (0xffffff, 0xd4d4d4, 0x171717, 0x008a4e)
-    };
-    let b = m.body;
-    let border = 1. / frame.scale();
-    let inside = b.inset(border, border);
-    frame.rounded(b, b.h / 2., Color::hex(edge));
-    frame.rounded(inside, inside.h / 2., Color::hex(fill));
 
     let font = Font::ui(11.5);
     let metrics = frame.metrics(font);
-    let middle = canvas.1 + 22.;
+    let middle = 22.;
     let baseline = middle + (metrics.ascent - metrics.descent) / 2.;
     // Move the word as one run; only opacity is staggered, preserving spacing.
     let dx = -5. * (1. - progress(ms, 18, 130.)) + 5. * progress(ms, EXIT, 125.);
     let word = frame.measure(font, "已复制");
-    let mut x = canvas.0 + (width(Style::Flat) - word - 12.) / 2.;
+    let mut x = (width(true) - word - 12.) / 2.;
     for (i, glyph) in ["已", "复", "制"].iter().enumerate() {
         let enter = progress(ms, 18 + i as u128 * 23, 86.);
         let leave = progress(ms, EXIT + i as u128 * 20, 67.);
@@ -413,19 +519,27 @@ unsafe fn cursor_pixels(icon: &ICONINFO) -> Option<(i32, i32)> {
     }
 }
 
-unsafe fn pointer_position(position: Position, style: Style) -> Option<(POINT, f32)> {
+unsafe fn pointer_position(prefs: Preferences) -> Option<(POINT, f32, u32)> {
+    let position = prefs.position;
     let mut anchor = POINT::default();
     if GetCursorPos(&mut anchor) == 0 {
         return None;
     }
     let monitor = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    if monitor.is_null() || GetMonitorInfoW(monitor, &mut info.monitorInfo) == 0 {
         return None;
     }
+    let mut mode = DEVMODEW::default();
+    mode.dmSize = size_of::<DEVMODEW>() as u16;
+    let hz = if EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) != 0
+        && mode.dmDisplayFrequency > 1
+    {
+        mode.dmDisplayFrequency.min(144)
+    } else {
+        60
+    };
     let mut dpi = 96;
     let mut dpi_y = 96;
     GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
@@ -443,98 +557,112 @@ unsafe fn pointer_position(position: Position, style: Style) -> Option<(POINT, f
             Position::Above | Position::Below => anchor.x += dx,
         }
     }
+    let gap = (20. * scale).round() as i32;
+    let scale = scale * prefs.size as f32 / 100.;
     Some((
-        origin(anchor, info.rcMonitor, scale, position, style),
+        origin(
+            anchor,
+            info.monitorInfo.rcMonitor,
+            scale,
+            gap,
+            position,
+            prefs.text,
+        ),
         scale,
+        hz,
     ))
 }
 
-unsafe extern "system" fn tick(hwnd: HWND, _: u32, _: usize, _: u32) {
-    let Some(mut frame) = FRAME.take() else {
-        return;
-    };
-    let ms = frame.start.elapsed().as_millis();
-    if ms >= LIFETIME {
-        hide(hwnd);
-        return;
+// One DIB per animation. Keep it selected while the layered window is playing.
+struct Surface {
+    dc: HDC,
+    dib: HBITMAP,
+    previous: HGDIOBJ,
+    bits: *mut u32,
+    size: SIZE,
+}
+
+impl Surface {
+    unsafe fn new(image: &Snapshot) -> Option<Self> {
+        let (width, height) = (image.width as i32, image.height as i32);
+        let dc = CreateCompatibleDC(null_mut());
+        if dc.is_null() {
+            return None;
+        }
+        let mut bits = null_mut();
+        let bitmap = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dib = CreateDIBSection(dc, &bitmap, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if dib.is_null() {
+            DeleteDC(dc);
+            return None;
+        }
+        let previous = SelectObject(dc, dib);
+        if previous.is_null() {
+            DeleteObject(dib);
+            DeleteDC(dc);
+            return None;
+        }
+        Some(Self {
+            dc,
+            dib,
+            previous,
+            bits: bits.cast(),
+            size: SIZE {
+                cx: width,
+                cy: height,
+            },
+        })
     }
-    let time = if frame.animate { ms } else { HOLD };
-    let pose = motion(time, frame.style);
-    let settled = (HOLD..EXIT).contains(&time);
-    let image = if settled { frame.settled.take() } else { None }
-        .or_else(|| confirmation(frame.scale, frame.dark, frame.style, time, &pose));
-    let Some(image) = image else {
-        hide(hwnd);
-        return;
-    };
-    if !render(hwnd, frame.at, &image, pose.alpha) {
-        hide(hwnd);
-        return;
-    }
-    if settled {
-        frame.settled = Some(image);
-    }
-    FRAME.set(Some(frame));
-    if IsWindowVisible(hwnd) == 0 {
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+    unsafe fn present(&mut self, hwnd: HWND, at: POINT, image: &Snapshot, alpha: u8) -> bool {
+        if image.width as i32 != self.size.cx
+            || image.height as i32 != self.size.cy
+            || image.pixels.len() != image.width as usize * image.height as usize
+        {
+            return false;
+        }
+        // CPUI and UpdateLayeredWindow both use premultiplied BGRA.
+        std::ptr::copy_nonoverlapping(image.pixels.as_ptr(), self.bits, image.pixels.len());
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: alpha,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let ok = UpdateLayeredWindow(
+            hwnd,
+            null_mut(),
+            &at,
+            &self.size,
+            self.dc,
+            &POINT::default(),
+            0,
+            &blend,
+            ULW_ALPHA,
+        );
+        ok != 0
     }
 }
 
-unsafe fn render(hwnd: HWND, at: POINT, image: &Snapshot, alpha: u8) -> bool {
-    let (width, height) = (image.width as i32, image.height as i32);
-    let dc = CreateCompatibleDC(null_mut());
-    if dc.is_null() {
-        return false;
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            DeleteObject(self.dib);
+            DeleteDC(self.dc);
+        }
     }
-    let mut bits = null_mut();
-    let bitmap = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let dib = CreateDIBSection(dc, &bitmap, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-    if dib.is_null() {
-        DeleteDC(dc);
-        return false;
-    }
-    let previous = SelectObject(dc, dib);
-    // CPUI and UpdateLayeredWindow both use premultiplied BGRA.
-    std::ptr::copy_nonoverlapping(
-        image.pixels.as_ptr(),
-        bits.cast::<u32>(),
-        image.pixels.len(),
-    );
-    let blend = BLENDFUNCTION {
-        BlendOp: AC_SRC_OVER as u8,
-        BlendFlags: 0,
-        SourceConstantAlpha: alpha,
-        AlphaFormat: AC_SRC_ALPHA as u8,
-    };
-    let ok = UpdateLayeredWindow(
-        hwnd,
-        null_mut(),
-        &at,
-        &SIZE {
-            cx: width,
-            cy: height,
-        },
-        dc,
-        &POINT::default(),
-        0,
-        &blend,
-        ULW_ALPHA,
-    );
-    SelectObject(dc, previous);
-    DeleteObject(dib);
-    DeleteDC(dc);
-    ok != 0
 }
 
 #[cfg(test)]
@@ -571,16 +699,11 @@ mod tests {
             right: 0,
             bottom: 1080,
         };
-        for (scale, style) in [
-            (1., Style::Flat),
-            (1.25, Style::Glossy),
-            (2., Style::Flat),
-            (2., Style::Glossy),
-        ] {
-            let w = (width(style) * scale).round() as i32;
+        for (scale, text) in [(1., true), (1.25, false), (2., true), (2., false)] {
+            let w = (width(text) * scale).round() as i32;
             let h = (HEIGHT * scale).round() as i32;
             let gap = (20. * scale).round() as i32;
-            let center = (visual_center(style) * scale).round() as i32;
+            let center = (visual_center(text) * scale).round() as i32;
             let (x, y) = (-500, 400);
             for (position, expected) in [
                 (Position::Right, (x + gap, y - h / 2)),
@@ -588,10 +711,10 @@ mod tests {
                 (Position::Above, (x - center, y - gap - h)),
                 (Position::Below, (x - center, y + gap)),
             ] {
-                let at = origin(POINT { x, y }, area, scale, position, style);
+                let at = origin(POINT { x, y }, area, scale, gap, position, text);
                 assert_eq!((at.x, at.y), expected);
                 for (x, y) in [(-1, 0), (-1920, 1079), (-1, 1079), (-1920, 0)] {
-                    let at = origin(POINT { x, y }, area, scale, position, style);
+                    let at = origin(POINT { x, y }, area, scale, gap, position, text);
                     assert!(at.x >= area.left && at.x + w <= area.right);
                     assert!(at.y >= area.top && at.y + h <= area.bottom);
                     match position {
@@ -609,56 +732,65 @@ mod tests {
 
     #[test]
     fn capsule_moves_right_and_pauses_for_reading() {
-        for (style, w) in [(Style::Flat, 68.), (Style::Glossy, 43.)] {
-            assert_eq!(motion(0, style).alpha, 0);
-            assert_eq!(motion(95, style).check, 0.);
-            assert_eq!(motion(HOLD, style).check, 1.);
-            assert_eq!(motion(HOLD, style).body, Rect::new(9., 10., w, 24.));
-            assert_eq!(motion(HOLD, style).alpha, 255);
-            assert_eq!(motion(HOLD, style).body, motion(EXIT, style).body);
-            let mut last = motion(0, style).body;
+        for (text, w) in [(true, 68.), (false, 43.)] {
+            assert_eq!(motion(0, text).alpha, 0);
+            assert_eq!(motion(95, text).check, 0.);
+            assert_eq!(motion(HOLD, text).check, 1.);
+            assert_eq!(motion(HOLD, text).body, Rect::new(9., 10., w, 24.));
+            assert_eq!(motion(HOLD, text).alpha, 255);
+            assert_eq!(motion(HOLD, text).body, motion(EXIT, text).body);
+            let mut last = motion(0, text).body;
             for ms in 1..=LIFETIME {
-                let b = motion(ms, style).body;
+                let b = motion(ms, text).body;
                 assert!(b.x >= last.x && b.x + b.w >= last.x + last.w - 0.001);
                 assert!((b.y + b.h / 2. - 22.).abs() < 0.001);
                 last = b;
             }
-            assert_eq!(motion(LIFETIME, style).alpha, 0);
+            assert_eq!(motion(LIFETIME, text).alpha, 0);
         }
     }
 
     #[test]
     fn animation_fits_canvas_at_multiple_scales() {
-        for scale in [1., 1.25, 1.5, 2.] {
-            for (dark, style) in [
-                (false, Style::Flat),
-                (true, Style::Flat),
-                (false, Style::Glossy),
-                (true, Style::Glossy),
-            ] {
-                for ms in (0..LIFETIME).step_by(20) {
-                    let pose = motion(ms, style);
-                    let image = confirmation(scale, dark, style, ms, &pose).unwrap();
-                    let width = image.width as usize;
-                    assert!(image
-                        .pixels
-                        .chunks(width)
-                        .all(|row| row[0] == 0 && row[width - 1] == 0));
-                    assert!(image.pixels[..width].iter().all(|&p| p == 0));
-                    assert!(image.pixels[image.pixels.len() - width..]
-                        .iter()
-                        .all(|&p| p == 0));
-                    assert!(image.pixels.iter().any(|&p| p != 0));
+        for scale in [0.75, 1., 1.25, 1.5, 2.] {
+            for text in [false, true] {
+                for (dark, style) in [
+                    (false, Style::Flat),
+                    (true, Style::Flat),
+                    (false, Style::Glossy),
+                    (true, Style::Glossy),
+                ] {
+                    for ms in (0..LIFETIME).step_by(20) {
+                        let pose = motion(ms, text);
+                        let image = confirmation(scale, dark, style, text, ms, &pose).unwrap();
+                        let width = image.width as usize;
+                        assert!(image
+                            .pixels
+                            .chunks(width)
+                            .all(|row| row[0] == 0 && row[width - 1] == 0));
+                        assert!(image.pixels[..width].iter().all(|&p| p == 0));
+                        assert!(image.pixels[image.pixels.len() - width..]
+                            .iter()
+                            .all(|&p| p == 0));
+                        assert!(image.pixels.iter().any(|&p| p != 0));
+                    }
                 }
             }
         }
     }
 
     #[test]
+    fn timing_skips_static_frames() {
+        assert_eq!(next_frame(1000, 0, 144, true), 6945);
+        assert_eq!(next_frame(210000, 200, 120, true), 610000);
+        assert_eq!(next_frame(1000, 0, 60, false), 780000);
+    }
+
+    #[test]
     fn visual_center_matches_the_drawn_ink() {
         let scale = 4.;
         let image =
-            confirmation(scale, false, Style::Flat, HOLD, &motion(HOLD, Style::Flat)).unwrap();
+            confirmation(scale, false, Style::Flat, true, HOLD, &motion(HOLD, true)).unwrap();
         let (mut sum, mut mass) = (0., 0.);
         for (i, pixel) in image.pixels.iter().enumerate() {
             let (x, y) = (i % image.width as usize, i / image.width as usize);
@@ -672,9 +804,6 @@ mod tests {
             }
         }
         let center = sum / mass;
-        assert!(
-            (center - visual_center(Style::Flat)).abs() < 1.5,
-            "{center}"
-        );
+        assert!((center - visual_center(true)).abs() < 1.5, "{center}");
     }
 }
