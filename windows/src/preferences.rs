@@ -33,15 +33,31 @@ pub enum Position {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    Flat = 0,
+    Glossy = 1,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preferences {
+    pub style: Style,
     pub position: Position,
     pub enabled: bool,
     pub theme: Theme,
 }
 
 impl Preferences {
-    fn from_values(enabled: Option<u32>, theme: Option<u32>, position: Option<u32>) -> Self {
+    fn from_values(
+        enabled: Option<u32>,
+        theme: Option<u32>,
+        position: Option<u32>,
+        style: Option<u32>,
+    ) -> Self {
         Self {
+            style: match style {
+                Some(1) => Style::Glossy,
+                _ => Style::Flat,
+            },
             enabled: enabled != Some(0),
             position: match position {
                 Some(1) => Position::Left,
@@ -68,7 +84,12 @@ impl Preferences {
                 }
             })
         };
-        Self::from_values(value("Enabled"), value("Theme"), value("Position"))
+        Self::from_values(
+            value("Enabled"),
+            value("Theme"),
+            value("Position"),
+            value("Style"),
+        )
     }
 
     pub fn dark(self) -> bool {
@@ -119,6 +140,7 @@ impl Store {
                 read_dword(PREFERENCES, w!("Enabled")),
                 read_dword(PREFERENCES, w!("Theme")),
                 read_dword(PREFERENCES, w!("Position")),
+                read_dword(PREFERENCES, w!("Style")),
             ),
             Self::Portable(path) => {
                 Preferences::parse(&fs::read_to_string(path).unwrap_or_default())
@@ -151,7 +173,8 @@ impl Store {
                 };
                 let saved = write(w!("Enabled"), prefs.enabled as u32)
                     && write(w!("Theme"), prefs.theme as u32)
-                    && write(w!("Position"), prefs.position as u32);
+                    && write(w!("Position"), prefs.position as u32)
+                    && write(w!("Style"), prefs.style as u32);
                 RegCloseKey(key);
                 saved
             },
@@ -165,8 +188,8 @@ fn save_file(path: &Path, prefs: Preferences) -> io::Result<()> {
     let result = (|| {
         writeln!(
             file,
-            "Enabled={}\nTheme={}\nPosition={}",
-            prefs.enabled as u32, prefs.theme as u32, prefs.position as u32
+            "Enabled={}\nTheme={}\nPosition={}\nStyle={}",
+            prefs.enabled as u32, prefs.theme as u32, prefs.position as u32, prefs.style as u32
         )?;
         file.sync_all()?;
         drop(file);
@@ -255,10 +278,11 @@ mod tests {
             enabled: true,
             theme: Theme::System,
             position: Position::Right,
+            style: Style::Flat,
         };
         assert_eq!(Preferences::parse(""), defaults);
         assert_eq!(
-            Preferences::parse("Enabled=bad\nTheme=42\nPosition=4"),
+            Preferences::parse("Enabled=bad\nTheme=42\nPosition=4\nStyle=2"),
             defaults
         );
         assert_eq!(
@@ -282,15 +306,16 @@ mod tests {
         let path = env::temp_dir().join(format!("copyglow-test-{}", std::process::id()));
         fs::create_dir(&path)?;
         let file = path.join("settings.ini");
-        for (theme, position) in [
-            (Theme::System, Position::Right),
-            (Theme::Light, Position::Left),
-            (Theme::Dark, Position::Above),
-            (Theme::System, Position::Below),
+        for (theme, position, style) in [
+            (Theme::System, Position::Right, Style::Flat),
+            (Theme::Light, Position::Left, Style::Glossy),
+            (Theme::Dark, Position::Above, Style::Flat),
+            (Theme::System, Position::Below, Style::Glossy),
         ] {
             let prefs = Preferences {
                 enabled: theme != Theme::Light,
                 position,
+                style,
                 theme,
             };
             save_file(&file, prefs)?;

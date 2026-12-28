@@ -25,6 +25,7 @@ enum Preferences {
   private static let defaults = UserDefaults.standard
   private static let enabledKey = "enabled"
   private static let positionKey = "position"
+  private static let styleKey = "style"
   private static let appearanceKey = "appearance"
 
   enum Theme: Int {
@@ -39,6 +40,11 @@ enum Preferences {
   static var position: IndicatorPosition {
     get { IndicatorPosition(rawValue: defaults.integer(forKey: positionKey)) ?? .right }
     set { defaults.set(newValue.rawValue, forKey: positionKey) }
+  }
+
+  static var style: IndicatorStyle {
+    get { IndicatorStyle(rawValue: defaults.integer(forKey: styleKey)) ?? .flat }
+    set { defaults.set(newValue.rawValue, forKey: styleKey) }
   }
 
   static var theme: Theme {
@@ -90,30 +96,18 @@ private struct Palette {
   }
 }
 
-/// A still of the feedback capsule.
+/// A still of the feedback capsule, in the selected style.
 private final class CapsuleSample: NSView {
   override var isFlipped: Bool { true }
-  override var intrinsicContentSize: NSSize { NSSize(width: 68, height: 24) }
+  // Leaves room for the shadow. The canvas margin on the left is trimmed to line up with the title.
+  override var intrinsicContentSize: NSSize { NSSize(width: 77, height: 34) }
 
   override func draw(_ dirtyRect: NSRect) {
-    let p = Palette.forAppearance(effectiveAppearance)
-    let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 11.5, yRadius: 11.5)
-    p.card.setFill()
-    path.fill()
-    p.edge.setStroke()
-    path.stroke()
-    ("已复制" as NSString).draw(at: NSPoint(x: 11, y: 4), withAttributes: [
-      .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: p.text
-    ])
-    let check = NSBezierPath()
-    check.move(to: NSPoint(x: 50, y: 12))
-    check.line(to: NSPoint(x: 52.5, y: 14.5))
-    check.line(to: NSPoint(x: 57.5, y: 9))
-    check.lineWidth = 1.45
-    check.lineCapStyle = .round
-    check.lineJoinStyle = .round
-    p.live.setStroke()
-    check.stroke()
+    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let canvas = NSAffineTransform()
+    canvas.translateX(by: -9, yBy: -5)
+    canvas.concat()
+    CapsulePainter(dark: dark, style: Preferences.style, scale: window?.backingScaleFactor ?? 1).draw()
   }
 }
 
@@ -254,6 +248,9 @@ final class SettingsWindow: NSWindow {
   private let enabledToggle = FlatSwitch()
   private let positionControl = NSSegmentedControl(labels: ["右侧", "左侧", "上方", "下方"],
                                                    trackingMode: .selectOne, target: nil, action: nil)
+  private let styleControl = NSSegmentedControl(labels: ["简约", "拟物"],
+                                                trackingMode: .selectOne, target: nil, action: nil)
+  private let sample = CapsuleSample()
   private let autostartToggle = FlatSwitch()
   private let autostartHint: NSTextField
 
@@ -264,7 +261,7 @@ final class SettingsWindow: NSWindow {
     self.onEnabledChange = onEnabledChange
     self.preview = preview
     self.autostartHint = NSTextField(labelWithString: "登录 macOS 时在菜单栏静默运行")
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 402),
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 460),
                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                backing: .buffered, defer: false)
     title = "CopyGlow 设置"
@@ -280,12 +277,11 @@ final class SettingsWindow: NSWindow {
     let titleRow = NSStackView(views: [label("CopyGlow", size: 17, weight: .semibold), statusPill])
     titleRow.spacing = 8
     titleRow.alignment = .centerY
-    let sample = CapsuleSample()
     sample.setAccessibilityElement(false)
     let heroText = NSStackView(views: [titleRow, sample])
     heroText.orientation = .vertical
     heroText.alignment = .leading
-    heroText.spacing = 10
+    heroText.spacing = 5
     let heroRow = NSStackView(views: [heroText, NSView(), previewButton()])
     heroRow.alignment = .centerY
     heroRow.translatesAutoresizingMaskIntoConstraints = false
@@ -319,6 +315,19 @@ final class SettingsWindow: NSWindow {
     let positionRow = NSStackView(views: [positionText, NSView(), positionControl])
     positionRow.alignment = .centerY
 
+    styleControl.setAccessibilityLabel("提示样式")
+    styleControl.target = self
+    styleControl.action = #selector(changeStyle(_:))
+    let styleText = NSStackView(views: [
+      label("提示样式", size: 13, weight: .medium),
+      label("黑白文字胶囊或绿色对勾胶囊", size: 11, color: Palette.dynamic(\.muted))
+    ])
+    styleText.orientation = .vertical
+    styleText.alignment = .leading
+    styleText.spacing = 2
+    let styleRow = NSStackView(views: [styleText, NSView(), styleControl])
+    styleRow.alignment = .centerY
+
     autostartToggle.setAccessibilityLabel("开机自动启动")
     autostartToggle.target = self
     autostartToggle.action = #selector(changeAutostart(_:))
@@ -351,7 +360,7 @@ final class SettingsWindow: NSWindow {
     themeRow.alignment = .centerY
 
     let card = CardView()
-    let rows = [enabledRow, autostartRow, themeRow, positionRow]
+    let rows = [enabledRow, autostartRow, themeRow, positionRow, styleRow]
     for (index, row) in rows.enumerated() {
       row.translatesAutoresizingMaskIntoConstraints = false
       card.addSubview(row)
@@ -398,6 +407,7 @@ final class SettingsWindow: NSWindow {
   func syncState() {
     enabledToggle.state = Preferences.enabled ? .on : .off
     positionControl.selectedSegment = Preferences.position.rawValue
+    styleControl.selectedSegment = Preferences.style.rawValue
     statusPill.isLive = Preferences.enabled
     refreshAutostart()
   }
@@ -446,6 +456,12 @@ final class SettingsWindow: NSWindow {
 
   @objc private func changePosition(_ sender: NSSegmentedControl) {
     Preferences.position = IndicatorPosition(rawValue: sender.selectedSegment) ?? .right
+    preview()
+  }
+
+  @objc private func changeStyle(_ sender: NSSegmentedControl) {
+    Preferences.style = IndicatorStyle(rawValue: sender.selectedSegment) ?? .flat
+    sample.needsDisplay = true
     preview()
   }
 

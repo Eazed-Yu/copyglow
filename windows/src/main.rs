@@ -82,8 +82,9 @@ impl App {
     }
 
     fn preview(&self) {
+        let prefs = self.prefs.get();
         self.feedback
-            .show(self.palette.get().dark, self.prefs.get().position);
+            .show(self.palette.get().dark, prefs.position, prefs.style);
     }
 }
 
@@ -205,6 +206,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_PAINT => settings::paint(
             hwnd,
             app.palette.get(),
+            app.prefs.get().style,
             app.prefs.get().enabled && app.listening.get(),
             app.status(),
         ),
@@ -227,12 +229,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 }
                 app.refresh(hwnd);
             }
-            settings::TOGGLE | settings::SYSTEM..=settings::BELOW => {
+            settings::TOGGLE | settings::SYSTEM..=settings::GLOSSY => {
                 app.autostart_failed.set(false);
                 let prefs = settings::read(hwnd);
                 let previous = app.prefs.replace(prefs);
                 app.update_listener(hwnd);
-                if prefs.position != previous.position {
+                if (prefs.position, prefs.style) != (previous.position, previous.style) {
                     app.preview();
                 }
                 app.save_failed.set(!app.store.save(prefs));

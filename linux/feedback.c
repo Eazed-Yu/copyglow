@@ -8,7 +8,7 @@
 #include <pango/pangocairo.h>
 #include <glib-unix.h>
 
-enum { label_width = 86, label_height = 44, duration_ms = 780 };
+enum { label_height = 44, duration_ms = 780 };
 
 static Display *display;
 static Visual *visual;
@@ -20,9 +20,21 @@ static int monitor_count;
 static Window root, hud;
 static Feedback *prefs;
 static cairo_surface_t *surface;
-static int change_event, scale;
+static int change_event, scale, hud_width;
 static guint watch, timer;
 static gint64 started;
+
+// Both capsules keep a 9 px margin, so the gap to the pointer is the same.
+static int canvas_width(FeedbackStyle style) {
+    return style == FEEDBACK_GLOSSY ? 61 : 86;
+}
+
+// Where the eye finds the middle of the capsule. In "已复制 ✓" the word outweighs the thin check,
+// so it sits just right of the word's center (37) and left of the capsule's (43). A lone check
+// is centered.
+static double visual_center(FeedbackStyle style) {
+    return style == FEEDBACK_GLOSSY ? 30.5 : 40;
+}
 
 static double clamp01(double v) {
     return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
@@ -45,26 +57,33 @@ static void capsule(cairo_t *cr, double x, double y, double width, double height
     cairo_close_path(cr);
 }
 
-static void draw_frame(double ms) {
-    cairo_t *cr = cairo_create(surface);
-    if (!prefs->animate || !transparent) ms = 200;
-    double u = 1 - clamp01(ms / 165);
-    double open = 1 - u * u * u, exit = progress(ms, 610, 170);
-    double cx = 13 + 30 * (open + exit), y = 22;
-    double w = 16 + 52 * (open - exit), h = 12 + 12 * (open - exit);
-    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-    cairo_paint(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-    cairo_scale(cr, scale, scale);
-    cairo_push_group(cr);
-    capsule(cr, cx, y, w, h);
-    set_color(cr, prefs->dark ? 0x444444 : 0xD4D4D4, 1);
+static void add_stop(cairo_pattern_t *pattern, double at, unsigned rgb, double alpha) {
+    cairo_pattern_add_color_stop_rgba(pattern, at, (rgb >> 16 & 255) / 255.0, (rgb >> 8 & 255) / 255.0,
+                                      (rgb & 255) / 255.0, alpha);
+}
+
+static void fill_pattern(cairo_t *cr, cairo_pattern_t *pattern) {
+    cairo_set_source(cr, pattern);
     cairo_fill(cr);
-    double border = 2.0 / scale;
+    cairo_pattern_destroy(pattern);
+}
+
+static void draw_check(cairo_t *cr, double x, double y, double size, double pen) {
+    cairo_move_to(cr, x, y);
+    cairo_rel_line_to(cr, size * clamp01(pen), size * clamp01(pen));
+    if (pen > 1) cairo_rel_line_to(cr, size * 1.02 * (pen - 1), -size * 1.05 * (pen - 1));
+    cairo_stroke(cr);
+}
+
+static void draw_flat(cairo_t *cr, const Feedback *config, double ms, double cx, double w, double h,
+                      double border, double exit, double pen) {
+    double y = label_height / 2.0;
+    capsule(cr, cx, y, w, h);
+    set_color(cr, config->dark ? 0x444444 : 0xD4D4D4, 1);
+    cairo_fill(cr);
     capsule(cr, cx, y, w - border, h - border);
-    set_color(cr, prefs->dark ? 0x0A0A0A : 0xFFFFFF, 1);
+    set_color(cr, config->dark ? 0x0A0A0A : 0xFFFFFF, 1);
     cairo_fill_preserve(cr);
-    cairo_save(cr);
     cairo_clip(cr);
 
     PangoLayout *layout = pango_cairo_create_layout(cr);
@@ -73,36 +92,121 @@ static void draw_frame(double ms) {
     pango_layout_set_text(layout, "已复制", -1);
     int tw, th;
     pango_layout_get_pixel_size(layout, &tw, &th);
-    double left = (label_width - tw - 12) / 2.0;
+    double left = (canvas_width(FEEDBACK_FLAT) - tw - 12) / 2.0;
     double offset = -5 * (1 - progress(ms, 18, 130)) + 5 * progress(ms, 610, 125);
     const char *glyphs[] = {"已", "复", "制"};
     for (int i = 0; i < 3; ++i) {
         double enter = progress(ms, 18 + 23 * i, 86);
         double leave = progress(ms, 610 + 20 * i, 67);
         pango_layout_set_text(layout, glyphs[i], -1);
-        set_color(cr, prefs->dark ? 0xEDEDED : 0x171717, enter * (1 - leave));
+        set_color(cr, config->dark ? 0xEDEDED : 0x171717, enter * (1 - leave));
         cairo_move_to(cr, left + i * tw / 3.0 + offset, y - th / 2.0);
         pango_cairo_show_layout(cr, layout);
     }
     pango_font_description_free(font);
     g_object_unref(layout);
-    double x = left + tw + 4.5 + 9 * exit;
-    double pen = 3 * progress(ms, 95, 105);
-    set_color(cr, prefs->dark ? 0x00DC82 : 0x008A4E, 1);
+    set_color(cr, config->dark ? 0x00DC82 : 0x008A4E, 1);
     cairo_set_line_width(cr, 1.3);
+    if (pen > 0) draw_check(cr, left + tw + 4.5 + 9 * exit, y, 2.5, pen);
+}
+
+// The green glass capsule from the app icon, holding only a check.
+static void draw_glossy(cairo_t *cr, const Feedback *config, double x, double w, double h, double border,
+                        double pen, gboolean shadow) {
+    double y = label_height / 2.0;
+    double k = h / 24;  // Scales with the height, so the shadow stays on the canvas while moving.
+    // Cairo has no blur. Stacked translucent outlines approximate one.
+    for (int i = 5; shadow && i > 0; --i) {
+        capsule(cr, x, y + 2 * k, w + 2 * i * k, h + 2 * i * k);
+        set_color(cr, config->dark ? 0x000000 : 0x1F5C43, config->dark ? 0.09 : 0.045);
+        cairo_fill(cr);
+    }
+    capsule(cr, x, y, w, h);
+    set_color(cr, 0x4C9A77, 1);
+    cairo_fill(cr);
+    w -= border;
+    h -= border;
+    double top = y - h / 2;
+    cairo_pattern_t *glass = cairo_pattern_create_linear(x - w / 2, y - w * 0.23, x + w / 2, y + w * 0.23);
+    add_stop(glass, 0, 0x8BCCA4, 1);
+    add_stop(glass, 0.5, 0x70BD8E, 1);
+    add_stop(glass, 1, 0x55AA88, 1);
+    capsule(cr, x, y, w, h);
+    fill_pattern(cr, glass);
+    cairo_pattern_t *shine = cairo_pattern_create_linear(0, top, 0, top + h * 0.6);
+    add_stop(shine, 0, 0xFFFFFF, 0.24);
+    add_stop(shine, 1, 0xFFFFFF, 0);
+    capsule(cr, x, y, w, h);
+    fill_pattern(cr, shine);
+    capsule(cr, x, y, w - 1, h - 1);
+    set_color(cr, 0xFFFFFF, 0.3);
+    cairo_set_line_width(cr, 0.8);
+    cairo_stroke(cr);
+    if (pen <= 0) return;
+    capsule(cr, x, y, w, h);
+    cairo_clip(cr);
+    cairo_set_line_width(cr, 3 * k);
+    // A soft lip lifts the check off the glass.
+    const double drop[] = {1.3, 0.7, 0}, alpha[] = {0.16, 0.3, 1};
+    for (int i = 0; i < 3; ++i) {
+        set_color(cr, i == 2 ? 0xF6FCF8 : 0x1F6347, alpha[i]);
+        draw_check(cr, x - 6.4 * k, y + (0.2 + drop[i]) * k, 4.2 * k, pen);
+    }
+}
+
+static void draw_capsule(cairo_t *cr, const Feedback *config, double ms, int device_scale, gboolean shadow) {
+    double u = 1 - clamp01(ms / 165);
+    double open = 1 - u * u * u, exit = progress(ms, 610, 170);
+    double travel = canvas_width(config->style) - 30;
+    double left = 5 + 4 * open + travel * exit, right = 21 + travel * open + 4 * exit;
+    double cx = (left + right) / 2, w = right - left, h = 12 + 12 * (open - exit);
+    double border = 2.0 / device_scale, pen = 3 * progress(ms, 95, 105);
+    cairo_save(cr);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    if (pen > 0) {
-        cairo_move_to(cr, x, y);
-        cairo_rel_line_to(cr, 2.5 * clamp01(pen), 2.5 * clamp01(pen));
-        if (pen > 1) cairo_rel_line_to(cr, 2.5 * (pen - 1), -2.75 * (pen - 1));
-        cairo_stroke(cr);
-    }
+    if (config->style == FEEDBACK_GLOSSY) draw_glossy(cr, config, cx, w, h, border, pen, shadow);
+    else draw_flat(cr, config, ms, cx, w, h, border, exit, pen);
     cairo_restore(cr);
+}
+
+void feedback_draw_sample(cairo_t *cr, const Feedback *config, int device_scale) {
+    draw_capsule(cr, config, 200, device_scale, TRUE);
+}
+
+static void draw_frame(double ms) {
+    cairo_t *cr = cairo_create(surface);
+    if (!prefs->animate || !transparent) ms = 200;
+    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+    cairo_paint(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    cairo_scale(cr, scale, scale);
+    cairo_push_group(cr);
+    draw_capsule(cr, prefs, ms, scale, transparent);
     cairo_pop_group_to_source(cr);
     cairo_paint_with_alpha(cr, progress(ms, 0, 68) * (1 - progress(ms, 678, 102)));
     cairo_destroy(cr);
     cairo_surface_flush(surface);
+}
+
+// Center of mass of the cursor relative to its hotspot, ignoring padding and faint shadows.
+static void cursor_center_offset(int *dx, int *dy) {
+    *dx = *dy = 0;
+    XFixesCursorImage *cursor = XFixesGetCursorImage(display);
+    if (!cursor) return;
+    gint64 sum_x = 0, sum_y = 0, count = 0;
+    for (int row = 0; row < cursor->height; ++row) {
+        for (int col = 0; col < cursor->width; ++col) {
+            if ((cursor->pixels[(size_t)row * cursor->width + col] >> 24 & 255) < 128) continue;
+            sum_x += 2 * col + 1;
+            sum_y += 2 * row + 1;
+            ++count;
+        }
+    }
+    if (count) {
+        *dx = (int)((sum_x + count) / (2 * count)) - cursor->xhot;
+        *dy = (int)((sum_y + count) / (2 * count)) - cursor->yhot;
+    }
+    XFree(cursor);
 }
 
 static gboolean place(void) {
@@ -119,9 +223,12 @@ static gboolean place(void) {
             break;
         }
     }
-    int w = label_width * scale, h = label_height * scale;
+    int w = canvas_width(prefs->style) * scale, h = label_height * scale;
     int gap = 20 * scale;
-    int px = x - w / 2, py = y - h / 2;
+    int dx_cursor, dy_cursor;
+    cursor_center_offset(&dx_cursor, &dy_cursor);  // Physical pixels, like XQueryPointer.
+    // Align across the chosen direction only, so the gap still starts at the hotspot.
+    int px = x + dx_cursor - (int)(visual_center(prefs->style) * scale + 0.5), py = y + dy_cursor - h / 2;
     switch (prefs->position) {
     case FEEDBACK_RIGHT:
         px = x + gap + w <= left + width ? x + gap : x - gap - w;
@@ -167,7 +274,7 @@ static gboolean paint(gpointer unused) {
 }
 
 static void resize_hud(void) {
-    int w = label_width * scale, h = label_height * scale;
+    int w = hud_width * scale, h = label_height * scale;
     if (surface) cairo_surface_destroy(surface);
     if (buffer) XFreePixmap(display, buffer);
     XResizeWindow(display, hud, w, h);
@@ -186,7 +293,7 @@ static void resize_hud(void) {
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
         cairo_set_source_rgba(cr, 1, 1, 1, 1);
         cairo_scale(cr, scale, scale);
-        capsule(cr, 43, 22, 68, 24);
+        capsule(cr, hud_width / 2.0, 22, hud_width - 18, 24);
         cairo_fill(cr);
         cairo_destroy(cr);
         cairo_surface_destroy(bitmap);
@@ -206,8 +313,10 @@ void feedback_preview(void) {
         monitors = XRRGetMonitors(display, root, True, &monitor_count);
     int next_scale = CLAMP(prefs->scale, 1, 4);
     gboolean alpha = compositor && XGetSelectionOwner(display, compositor) != None;
-    if (scale != next_scale || transparent != alpha) {
+    int next_width = canvas_width(prefs->style);
+    if (scale != next_scale || hud_width != next_width || transparent != alpha) {
         scale = next_scale;
+        hud_width = next_width;
         transparent = alpha;
         resize_hud();
     }
@@ -258,7 +367,7 @@ gboolean feedback_start(Feedback *config) {
         g_autofree char *name = g_strdup_printf("_NET_WM_CM_S%d", screen);
         compositor = XInternAtom(display, name, False);
     }
-    hud = XCreateWindow(display, root, 0, 0, label_width, label_height, 0, compositor ? 32 : CopyFromParent,
+    hud = XCreateWindow(display, root, 0, 0, canvas_width(FEEDBACK_FLAT), label_height, 0, compositor ? 32 : CopyFromParent,
                         InputOutput, visual, mask, &attr);
     XFixesSelectSelectionInput(display, root, XInternAtom(display, "CLIPBOARD", False),
                                XFixesSetSelectionOwnerNotifyMask);

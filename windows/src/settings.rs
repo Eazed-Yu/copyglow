@@ -1,5 +1,5 @@
-use crate::preferences::{Position, Preferences, Theme};
-use cpui_render::{Color, Font, FontWeight, Frame, Rect, Stroke};
+use crate::preferences::{Position, Preferences, Style, Theme};
+use cpui_render::{Color, Font, FontWeight, Frame, Rect};
 use std::{
     mem::size_of,
     ptr::{null, null_mut},
@@ -25,9 +25,11 @@ const DARK: i32 = 15;
 const RIGHT: i32 = 16;
 const LEFT: i32 = 17;
 const ABOVE: i32 = 18;
-pub const BELOW: i32 = 19;
+const BELOW: i32 = 19;
+const FLAT: i32 = 20;
+pub const GLOSSY: i32 = 21;
 
-const LABELS: [&str; 10] = [
+const LABELS: [&str; 12] = [
     "预览提示",
     "启用复制提示",
     "开机自动启动",
@@ -38,14 +40,16 @@ const LABELS: [&str; 10] = [
     "左侧",
     "上方",
     "下方",
+    "简约",
+    "拟物",
 ];
 
 // Client coordinates in DIPs.
 const WIDTH: i32 = 424;
-const HEIGHT: i32 = 384;
-const CARD: [i32; 4] = [20, 114, 404, 346];
+const HEIGHT: i32 = 442;
+const CARD: [i32; 4] = [20, 114, 404, 404];
 const TRACK: [i32; 4] = [226, 244, 390, 274];
-const CONTROLS: [(i32, u32, [i32; 4]); 10] = [
+const CONTROLS: [(i32, u32, [i32; 4]); 12] = [
     (PREVIEW, WS_GROUP | WS_TABSTOP, [326, 43, 404, 73]),
     (
         TOGGLE,
@@ -72,6 +76,12 @@ const CONTROLS: [(i32, u32, [i32; 4]); 10] = [
     (LEFT, BS_AUTORADIOBUTTON as u32, [243, 305, 291, 329]),
     (ABOVE, BS_AUTORADIOBUTTON as u32, [291, 305, 339, 329]),
     (BELOW, BS_AUTORADIOBUTTON as u32, [339, 305, 387, 329]),
+    (
+        FLAT,
+        WS_GROUP | BS_AUTORADIOBUTTON as u32,
+        [265, 363, 326, 387],
+    ),
+    (GLOSSY, BS_AUTORADIOBUTTON as u32, [326, 363, 387, 387]),
 ];
 
 #[derive(Clone, Copy)]
@@ -138,7 +148,9 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences, autostart: bool) {
     let scale = Scale(GetDpiForWindow(hwnd) as i32);
     for (id, style, bounds) in CONTROLS {
         let r = scale.rect(bounds);
-        let checked = id == SYSTEM + prefs.theme as i32 || id == RIGHT + prefs.position as i32;
+        let checked = id == SYSTEM + prefs.theme as i32
+            || id == RIGHT + prefs.position as i32
+            || id == FLAT + prefs.style as i32;
         let label = wide(LABELS[(id - PREVIEW) as usize]);
         let button = CreateWindowExW(
             0,
@@ -187,6 +199,11 @@ pub unsafe fn read(hwnd: HWND) -> Preferences {
     let checked = |id| SendDlgItemMessageW(hwnd, id, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
     Preferences {
         enabled: checked(TOGGLE),
+        style: if checked(GLOSSY) {
+            Style::Glossy
+        } else {
+            Style::Flat
+        },
         position: if checked(LEFT) {
             Position::Left
         } else if checked(ABOVE) {
@@ -394,7 +411,7 @@ unsafe fn present(dc: HDC, r: RECT, dpi: u32, paint: impl FnMut(&mut Frame<'_>))
     ) != 0
 }
 
-fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str) {
+fn draw_settings(frame: &mut Frame<'_>, c: Palette, style: Style, enabled: bool, status: &str) {
     let normal = Font::ui(11.);
     let medium = Font::ui(13.).weight(FontWeight::MEDIUM);
     frame.rect(frame.bounds(), Color::hex(c.bg));
@@ -420,33 +437,13 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str)
         c.muted,
         false,
     );
-    // A still of the feedback capsule.
-    let sample = rect([20, 64, 88, 88]);
-    panel(frame, sample, 12., c.card, c.seg_border);
-    let font = Font::ui(11.5);
-    let x = 54. - (frame.measure(font, "已复制") + 12.) / 2.;
-    label(
-        frame,
-        Rect::new(x, 64., 88. - x, 24.),
-        "已复制",
-        font,
-        c.text,
-        false,
-    );
-    let x = x + frame.measure(font, "已复制") + 4.5;
-    frame.stroke(
-        &[
-            Stroke::Line(x, 76., x + 2.5, 78.5),
-            Stroke::Line(x + 2.5, 78.5, x + 7.5, 73.),
-        ],
-        1.45,
-        Color::hex(c.live),
-        sample,
-    );
+    // A still of the feedback capsule, in the selected style.
+    crate::feedback::sample(frame, (20., 64.), c.dark, style);
     panel(frame, rect(CARD), 8., c.card, c.border);
     frame.rect(rect([34, 172, 390, 173]), Color::hex(c.divider));
     frame.rect(rect([34, 230, 390, 231]), Color::hex(c.divider));
     frame.rect(rect([34, 288, 390, 289]), Color::hex(c.divider));
+    frame.rect(rect([34, 346, 390, 347]), Color::hex(c.divider));
     label(
         frame,
         rect([34, 239, 210, 259]),
@@ -483,7 +480,24 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str)
     panel(frame, rect([192, 302, 390, 332]), 6., c.track, c.border);
     label(
         frame,
-        rect([20, 356, 404, 374]),
+        rect([34, 355, 184, 375]),
+        "提示样式",
+        medium,
+        c.text,
+        false,
+    );
+    label(
+        frame,
+        rect([34, 375, 210, 393]),
+        "黑白文字胶囊或绿色对勾胶囊",
+        normal,
+        c.muted,
+        false,
+    );
+    panel(frame, rect([262, 360, 390, 390]), 6., c.track, c.border);
+    label(
+        frame,
+        rect([20, 414, 404, 432]),
         status,
         normal,
         c.muted,
@@ -491,13 +505,13 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str)
     );
 }
 
-pub unsafe fn paint(hwnd: HWND, c: Palette, enabled: bool, status: &str) {
+pub unsafe fn paint(hwnd: HWND, c: Palette, style: Style, enabled: bool, status: &str) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut ps);
     let mut client = RECT::default();
     GetClientRect(hwnd, &mut client);
     present(dc, client, GetDpiForWindow(hwnd), |frame| {
-        draw_settings(frame, c, enabled, status)
+        draw_settings(frame, c, style, enabled, status)
     });
     EndPaint(hwnd, &ps);
 }
@@ -505,7 +519,7 @@ pub unsafe fn paint(hwnd: HWND, c: Palette, enabled: bool, status: &str) {
 pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
     let header = &*(lp as *const NMHDR);
     let id = header.idFrom as i32;
-    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=BELOW).contains(&id) {
+    if header.code != NM_CUSTOMDRAW || !(PREVIEW..=GLOSSY).contains(&id) {
         return 0;
     }
     let draw = &*(lp as *const NMCUSTOMDRAW);
@@ -531,7 +545,7 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
             if id == TOGGLE {
                 // The first row overlaps the card's rounded top corners.
                 frame.rect(bounds, Color::hex(c.bg));
-                let card = Rect::new(-2., -2., 384., 232.);
+                let card = Rect::new(-2., -2., 384., 290.);
                 panel(frame, card, 8., c.card, c.border);
             }
             label(

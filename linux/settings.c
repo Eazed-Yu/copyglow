@@ -7,7 +7,7 @@
 
 static GtkWidget *window, *toggle, *autostart_toggle, *tray_toggle;
 static GtkWidget *status_label, *status_dot, *status_pill_text;
-static GtkWidget *theme_buttons[3], *position_buttons[4];
+static GtkWidget *theme_buttons[3], *position_buttons[4], *style_buttons[2], *sample;
 static GtkCssProvider *styles;
 static AppIndicator *tray;
 static GSettings *desktop;
@@ -42,6 +42,8 @@ static void highlight(GtkWidget **buttons, int count, int selected) {
 static void sync_classes(void) {
     highlight(theme_buttons, G_N_ELEMENTS(theme_buttons), theme_mode);
     highlight(position_buttons, G_N_ELEMENTS(position_buttons), prefs.position);
+    highlight(style_buttons, G_N_ELEMENTS(style_buttons), prefs.style);
+    gtk_widget_queue_draw(sample);
     GtkStyleContext *dot_ctx = gtk_widget_get_style_context(status_dot);
     if (available && prefs.enabled) gtk_style_context_add_class(dot_ctx, "live");
     else gtk_style_context_remove_class(dot_ctx, "live");
@@ -76,10 +78,6 @@ static void appearance(void) {
         "#settings .titlebar button { color: @cg_muted; text-shadow: none; -gtk-icon-shadow: none; }"
         "#settings .hero { padding: 2px 0 6px; }"
         "#settings .app-title { font-size: 17px; font-weight: 600; letter-spacing: -0.4px; }"
-        "#settings .capsule { background: @cg_card;"
-        "  border: 1px solid @cg_edge; border-radius: 999px; padding: 3px 11px; }"
-        "#settings .capsule label { font-size: 11.5px; color: @cg_text; }"
-        "#settings .capsule .check { color: @cg_live; font-weight: 700; }"
         "#settings .status-pill { background: @cg_card; border: 1px solid @cg_border; border-radius: 999px; padding: 2px 8px; }"
         "#settings .status-dot { min-width: 6px; min-height: 6px; border-radius: 999px; background: @cg_subtle; }"
         "#settings .status-dot.live { background: @cg_live; }"
@@ -234,6 +232,7 @@ static void save_prefs(void) {
     g_key_file_set_boolean(file, "feedback", "paused", !prefs.enabled);
     g_key_file_set_integer(file, "feedback", "theme", theme_mode);
     g_key_file_set_integer(file, "feedback", "position", prefs.position);
+    g_key_file_set_integer(file, "feedback", "style", prefs.style);
     g_autofree char *dir = g_path_get_dirname(path);
     if (g_mkdir_with_parents(dir, 0700) || !g_key_file_save_to_file(file, path, NULL))
         gtk_label_set_text(GTK_LABEL(status_label), "无法保存设置");
@@ -250,6 +249,21 @@ static void select_position(GtkButton *btn, gpointer data) {
     prefs.position = GPOINTER_TO_INT(data);
     save_prefs();
     if (available) feedback_preview();
+}
+
+static void select_style(GtkButton *btn, gpointer data) {
+    (void)btn;
+    prefs.style = GPOINTER_TO_INT(data);
+    save_prefs();
+    if (available) feedback_preview();
+}
+
+static gboolean draw_sample(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    (void)data;
+    // The widget trims the canvas margin on the left so the capsule lines up with the title.
+    cairo_translate(cr, -9, -5);
+    feedback_draw_sample(cr, &prefs, gtk_widget_get_scale_factor(widget));
+    return TRUE;
 }
 
 static GtkWidget *segments(GtkWidget **buttons, const char *labels[], int count, GCallback select_option) {
@@ -326,11 +340,11 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_box_pack_start(GTK_BOX(title_box), pill, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(hero_text), title_box, FALSE, FALSE, 0);
 
-    GtkWidget *sample = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    gtk_style_context_add_class(gtk_widget_get_style_context(sample), "capsule");
+    // A still of the feedback capsule, in the selected style.
+    sample = gtk_drawing_area_new();
+    gtk_widget_set_size_request(sample, 77, 37);
     gtk_widget_set_halign(sample, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(sample), make_label("已复制", NULL), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(sample), make_label("✓", "check"), FALSE, FALSE, 0);
+    g_signal_connect(sample, "draw", G_CALLBACK(draw_sample), NULL);
     gtk_box_pack_start(GTK_BOX(hero_text), sample, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(header), hero_text, TRUE, TRUE, 0);
 
@@ -410,6 +424,23 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_box_pack_end(GTK_BOX(row_position), position_track, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(card), row_position, FALSE, FALSE, 0);
 
+    GtkWidget *div4 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(div4), "divider");
+    gtk_box_pack_start(GTK_BOX(card), div4, FALSE, FALSE, 0);
+
+    // Row 5: Feedback style
+    GtkWidget *row_style = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_container_set_border_width(GTK_CONTAINER(row_style), 13);
+    GtkWidget *style_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_box_pack_start(GTK_BOX(style_text), make_label("提示样式", "row-title"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(style_text), make_label("黑白文字胶囊或绿色对勾胶囊", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row_style), style_text, TRUE, TRUE, 0);
+    const char *style_labels[] = {"简约", "拟物"};
+    GtkWidget *style_track = segments(style_buttons, style_labels, G_N_ELEMENTS(style_labels),
+                                      G_CALLBACK(select_style));
+    gtk_box_pack_end(GTK_BOX(row_style), style_track, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), row_style, FALSE, FALSE, 0);
+
     // Footer
     GtkWidget *footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     status_label = make_label("", "footer-note");
@@ -433,6 +464,8 @@ static void activate(GtkApplication *app, gpointer data) {
     theme_mode = (mode >= 0 && mode <= 2) ? mode : 0;
     int position = g_key_file_get_integer(file, "feedback", "position", NULL);
     prefs.position = (position >= FEEDBACK_RIGHT && position <= FEEDBACK_BELOW) ? position : FEEDBACK_RIGHT;
+    prefs.style = g_key_file_get_integer(file, "feedback", "style", NULL) == FEEDBACK_GLOSSY
+                      ? FEEDBACK_GLOSSY : FEEDBACK_FLAT;
     loading = FALSE;
 
     styles = gtk_css_provider_new();
