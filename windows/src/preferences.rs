@@ -6,10 +6,15 @@ use std::{
 };
 use windows_sys::{
     core::{w, PCWSTR},
-    Win32::{Foundation::ERROR_SUCCESS, System::Registry::*},
+    Win32::{
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
+        System::Registry::*,
+    },
 };
 
 const PREFERENCES: PCWSTR = w!("Software\\CopyGlow");
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const RUN_VALUE: PCWSTR = w!("CopyGlow");
 const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +159,73 @@ fn save_file(path: &Path, prefs: Preferences) -> io::Result<()> {
         let _ = fs::remove_file(temp);
     }
     result
+}
+
+pub fn autostart_enabled() -> bool {
+    let mut bytes = 0u32;
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN,
+            RUN_VALUE,
+            RRF_RT_REG_SZ,
+            null_mut(),
+            null_mut(),
+            &mut bytes,
+        )
+    };
+    result == ERROR_SUCCESS && bytes > 2
+}
+
+pub fn set_autostart(enabled: bool) -> bool {
+    unsafe {
+        if enabled {
+            let Ok(exe) = env::current_exe() else {
+                return false;
+            };
+            let command: Vec<u16> = format!("\"{}\" --background", exe.display())
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            let mut key = null_mut();
+            if RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                RUN,
+                0,
+                null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                null(),
+                &mut key,
+                null_mut(),
+            ) != ERROR_SUCCESS
+            {
+                return false;
+            }
+            let saved = RegSetValueExW(
+                key,
+                RUN_VALUE,
+                0,
+                REG_SZ,
+                command.as_ptr().cast(),
+                (command.len() * 2) as u32,
+            ) == ERROR_SUCCESS;
+            RegCloseKey(key);
+            saved
+        } else {
+            let mut key = null_mut();
+            let open = RegOpenKeyExW(HKEY_CURRENT_USER, RUN, 0, KEY_SET_VALUE, &mut key);
+            if open == ERROR_FILE_NOT_FOUND {
+                return true;
+            }
+            if open != ERROR_SUCCESS {
+                return false;
+            }
+            let deleted = RegDeleteValueW(key, RUN_VALUE);
+            RegCloseKey(key);
+            deleted == ERROR_SUCCESS || deleted == ERROR_FILE_NOT_FOUND
+        }
+    }
 }
 
 #[cfg(test)]

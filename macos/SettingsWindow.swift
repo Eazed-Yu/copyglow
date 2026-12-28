@@ -1,4 +1,24 @@
 import AppKit
+import ServiceManagement
+
+@MainActor
+enum LaunchAtLogin {
+  static var isEnabled: Bool {
+    SMAppService.mainApp.status == .enabled
+  }
+
+  static var requiresApproval: Bool {
+    SMAppService.mainApp.status == .requiresApproval
+  }
+
+  static func setEnabled(_ enabled: Bool) throws {
+    if enabled {
+      try SMAppService.mainApp.register()
+    } else {
+      try SMAppService.mainApp.unregister()
+    }
+  }
+}
 
 @MainActor
 enum Preferences {
@@ -83,8 +103,11 @@ private final class LinearCardView: NSView {
     path.lineWidth = 1
     path.stroke()
     p.divider.setStroke()
-    NSBezierPath.strokeLine(from: NSPoint(x: 1, y: bounds.midY),
-                            to: NSPoint(x: bounds.maxX - 1, y: bounds.midY))
+    let rowHeight = bounds.height / 3
+    NSBezierPath.strokeLine(from: NSPoint(x: 1, y: rowHeight),
+                            to: NSPoint(x: bounds.maxX - 1, y: rowHeight))
+    NSBezierPath.strokeLine(from: NSPoint(x: 1, y: rowHeight * 2),
+                            to: NSPoint(x: bounds.maxX - 1, y: rowHeight * 2))
   }
 }
 
@@ -141,6 +164,9 @@ final class SettingsWindow: NSWindow {
   private let onEnabledChange: () -> Void
   private let preview: () -> Void
   private let statusPill = LinearStatusPill()
+  private let enabledToggle = NSSwitch()
+  private let autostartToggle = NSSwitch()
+  private let autostartHint: NSTextField
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { return nil }
@@ -148,7 +174,8 @@ final class SettingsWindow: NSWindow {
   init(onEnabledChange: @escaping () -> Void, preview: @escaping () -> Void) {
     self.onEnabledChange = onEnabledChange
     self.preview = preview
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 236),
+    self.autostartHint = NSTextField(labelWithString: "登录 macOS 时在菜单栏静默运行")
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 294),
                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                backing: .buffered, defer: false)
     title = "CopyGlow 设置"
@@ -161,7 +188,6 @@ final class SettingsWindow: NSWindow {
     let root = LinearBackgroundView()
     contentView = root
 
-    statusPill.isLive = Preferences.enabled
     let header = NSStackView(views: [
       label("CopyGlow", size: 16, weight: .bold),
       statusPill,
@@ -171,11 +197,9 @@ final class SettingsWindow: NSWindow {
     header.spacing = 8
     header.alignment = .centerY
 
-    let toggle = NSSwitch()
-    toggle.state = Preferences.enabled ? .on : .off
-    toggle.setAccessibilityLabel("启用复制提示")
-    toggle.target = self
-    toggle.action = #selector(changeEnabled(_:))
+    enabledToggle.setAccessibilityLabel("启用复制提示")
+    enabledToggle.target = self
+    enabledToggle.action = #selector(changeEnabled(_:))
 
     let enabledText = NSStackView(views: [
       label("启用复制提示", size: 13, weight: .medium),
@@ -184,8 +208,24 @@ final class SettingsWindow: NSWindow {
     enabledText.orientation = .vertical
     enabledText.alignment = .leading
     enabledText.spacing = 2
-    let enabledRow = NSStackView(views: [enabledText, NSView(), toggle])
+    let enabledRow = NSStackView(views: [enabledText, NSView(), enabledToggle])
     enabledRow.alignment = .centerY
+
+    autostartToggle.setAccessibilityLabel("开机自动启动")
+    autostartToggle.target = self
+    autostartToggle.action = #selector(changeAutostart(_:))
+    autostartHint.font = .systemFont(ofSize: 11, weight: .regular)
+    autostartHint.textColor = .secondaryLabelColor
+
+    let autostartText = NSStackView(views: [
+      label("开机自动启动", size: 13, weight: .medium),
+      autostartHint
+    ])
+    autostartText.orientation = .vertical
+    autostartText.alignment = .leading
+    autostartText.spacing = 2
+    let autostartRow = NSStackView(views: [autostartText, NSView(), autostartToggle])
+    autostartRow.alignment = .centerY
 
     let themeText = NSStackView(views: [
       label("外观主题", size: 13, weight: .medium),
@@ -203,7 +243,7 @@ final class SettingsWindow: NSWindow {
     themeRow.alignment = .centerY
 
     let card = LinearCardView()
-    for row in [enabledRow, themeRow] {
+    for row in [enabledRow, autostartRow, themeRow] {
       row.translatesAutoresizingMaskIntoConstraints = false
       card.addSubview(row)
       NSLayoutConstraint.activate([
@@ -232,13 +272,29 @@ final class SettingsWindow: NSWindow {
       card.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 16),
       card.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
       card.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-      card.heightAnchor.constraint(equalToConstant: 116),
-      enabledRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: -29),
-      themeRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: 29),
+      card.heightAnchor.constraint(equalToConstant: 174),
+      enabledRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: -58),
+      autostartRow.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+      themeRow.centerYAnchor.constraint(equalTo: card.centerYAnchor, constant: 58),
 
       privacy.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 12),
       privacy.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 2)
     ])
+
+    syncState()
+  }
+
+  func syncState() {
+    enabledToggle.state = Preferences.enabled ? .on : .off
+    statusPill.isLive = Preferences.enabled
+    refreshAutostart()
+  }
+
+  private func refreshAutostart() {
+    autostartToggle.state = LaunchAtLogin.isEnabled ? .on : .off
+    autostartHint.stringValue = LaunchAtLogin.requiresApproval
+      ? "请在系统设置 → 登录项中允许"
+      : "登录 macOS 时在菜单栏静默运行"
   }
 
   private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular,
@@ -274,6 +330,20 @@ final class SettingsWindow: NSWindow {
     Preferences.enabled = sender.state == .on
     statusPill.isLive = Preferences.enabled
     onEnabledChange()
+  }
+
+  @objc private func changeAutostart(_ sender: NSSwitch) {
+    let desired = sender.state == .on
+    do {
+      try LaunchAtLogin.setEnabled(desired)
+      if desired && LaunchAtLogin.requiresApproval {
+        SMAppService.openSystemSettingsLoginItems()
+      }
+      refreshAutostart()
+    } catch {
+      sender.state = LaunchAtLogin.isEnabled ? .on : .off
+      autostartHint.stringValue = "无法更新登录项，请先移至「应用程序」"
+    }
   }
 
   @objc private func changeTheme(_ sender: NSSegmentedControl) {

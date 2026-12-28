@@ -48,5 +48,6 @@ Section "Uninstall"
   Delete "$INSTDIR\CPUI-NOTICE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "CopyGlow"
   DeleteRegKey HKCU "${KEY}"
 SectionEnd

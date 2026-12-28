@@ -18,18 +18,26 @@ pub const CLASS: PCWSTR = w!("CopyGlow.Settings");
 const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 pub const PREVIEW: i32 = 10;
 pub const TOGGLE: i32 = 11;
-pub const SYSTEM: i32 = 12;
-const LIGHT: i32 = 13;
-pub const DARK: i32 = 14;
+pub const AUTOSTART: i32 = 12;
+pub const SYSTEM: i32 = 13;
+const LIGHT: i32 = 14;
+pub const DARK: i32 = 15;
 
-const LABELS: [&str; 5] = ["预览提示", "启用复制提示", "自动", "浅色", "深色"];
+const LABELS: [&str; 6] = [
+    "预览提示",
+    "启用复制提示",
+    "开机自动启动",
+    "自动",
+    "浅色",
+    "深色",
+];
 
 // Client coordinates in DIPs.
 const WIDTH: i32 = 424;
-const HEIGHT: i32 = 216;
-const CARD: [i32; 4] = [20, 62, 404, 178];
-const TRACK: [i32; 4] = [226, 134, 390, 164];
-const CONTROLS: [(i32, u32, [i32; 4]); 5] = [
+const HEIGHT: i32 = 274;
+const CARD: [i32; 4] = [20, 62, 404, 236];
+const TRACK: [i32; 4] = [226, 192, 390, 222];
+const CONTROLS: [(i32, u32, [i32; 4]); 6] = [
     (PREVIEW, WS_GROUP | WS_TABSTOP, [326, 16, 404, 46]),
     (
         TOGGLE,
@@ -37,12 +45,17 @@ const CONTROLS: [(i32, u32, [i32; 4]); 5] = [
         [22, 64, 402, 118],
     ),
     (
+        AUTOSTART,
+        WS_GROUP | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+        [22, 122, 402, 176],
+    ),
+    (
         SYSTEM,
         WS_GROUP | BS_AUTORADIOBUTTON as u32,
-        [229, 137, 282, 161],
+        [229, 195, 282, 219],
     ),
-    (LIGHT, BS_AUTORADIOBUTTON as u32, [282, 137, 335, 161]),
-    (DARK, BS_AUTORADIOBUTTON as u32, [335, 137, 387, 161]),
+    (LIGHT, BS_AUTORADIOBUTTON as u32, [282, 195, 335, 219]),
+    (DARK, BS_AUTORADIOBUTTON as u32, [335, 195, 387, 219]),
 ];
 
 #[derive(Clone, Copy)]
@@ -104,7 +117,7 @@ pub unsafe fn create(proc: WNDPROC) -> HWND {
     )
 }
 
-pub unsafe fn init(hwnd: HWND, prefs: Preferences) {
+pub unsafe fn init(hwnd: HWND, prefs: Preferences, autostart: bool) {
     let instance = GetModuleHandleW(null());
     let scale = Scale(GetDpiForWindow(hwnd) as i32);
     for (id, style, bounds) in CONTROLS {
@@ -125,7 +138,7 @@ pub unsafe fn init(hwnd: HWND, prefs: Preferences) {
             instance,
             null(),
         );
-        if checked || (id == TOGGLE && prefs.enabled) {
+        if checked || (id == TOGGLE && prefs.enabled) || (id == AUTOSTART && autostart) {
             SendMessageW(button, BM_SETCHECK, BST_CHECKED as usize, 0);
         }
     }
@@ -166,6 +179,20 @@ pub unsafe fn read(hwnd: HWND) -> Preferences {
             Theme::System
         },
     }
+}
+
+pub unsafe fn set_checked(hwnd: HWND, id: i32, checked: bool) {
+    SendDlgItemMessageW(
+        hwnd,
+        id,
+        BM_SETCHECK,
+        if checked { BST_CHECKED } else { BST_UNCHECKED } as usize,
+        0,
+    );
+}
+
+pub unsafe fn is_checked(hwnd: HWND, id: i32) -> bool {
+    SendDlgItemMessageW(hwnd, id, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
 }
 
 pub unsafe fn resize(hwnd: HWND, suggested: &RECT) {
@@ -360,9 +387,10 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str)
     );
     panel(frame, rect(CARD), 10., c.card, c.border);
     frame.rect(rect([21, 120, 403, 121]), Color::hex(c.divider));
+    frame.rect(rect([21, 178, 403, 179]), Color::hex(c.divider));
     label(
         frame,
-        rect([34, 129, 210, 149]),
+        rect([34, 187, 210, 207]),
         "外观主题",
         medium,
         c.text,
@@ -370,7 +398,7 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str)
     );
     label(
         frame,
-        rect([34, 149, 210, 167]),
+        rect([34, 207, 210, 225]),
         "设置面板与提示配色",
         normal,
         c.muted,
@@ -379,7 +407,7 @@ fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str)
     panel(frame, rect(TRACK), 7., c.track, c.border);
     label(
         frame,
-        rect([22, 189, 404, 207]),
+        rect([22, 247, 404, 265]),
         status,
         normal,
         c.muted,
@@ -417,7 +445,12 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
     let painted = present(draw.hdc, draw.rc, GetDpiForWindow(hwnd), |frame| {
         let bounds = frame.bounds();
         let medium = Font::ui(12.).weight(FontWeight::MEDIUM);
-        if id == TOGGLE {
+        if id == TOGGLE || id == AUTOSTART {
+            let subtitle = if id == TOGGLE {
+                "在鼠标旁显示「已复制 ✓」"
+            } else {
+                "登录 Windows 时在托盘静默运行"
+            };
             frame.rect(bounds, Color::hex(c.card));
             label(
                 frame,
@@ -430,7 +463,7 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
             label(
                 frame,
                 rect([12, 29, 290, 47]),
-                "在鼠标旁显示「已复制 ✓」",
+                subtitle,
                 Font::ui(11.),
                 c.muted,
                 false,

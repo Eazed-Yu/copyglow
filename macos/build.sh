@@ -18,7 +18,7 @@ cp "$source_dir/icon.icns" "$contents/Resources/icon.icns"
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O \
   -target "$(uname -m)-apple-macosx13.0" \
-  -framework AppKit -framework QuartzCore \
+  -framework AppKit -framework QuartzCore -framework ServiceManagement \
   "$source_dir"/*.swift -o "$contents/MacOS/CopyGlow"
 
 codesign --force --sign - "$image/CopyGlow.app"

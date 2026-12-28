@@ -1,17 +1,20 @@
 #include "feedback.h"
+#include <errno.h>
+#include <glib/gstdio.h>
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
 #include <libayatana-appindicator/app-indicator.h>
 
-static GtkWidget *window, *toggle, *status_label, *status_dot, *status_pill_text;
+static GtkWidget *window, *toggle, *autostart_toggle, *tray_toggle;
+static GtkWidget *status_label, *status_dot, *status_pill_text;
 static GtkWidget *theme_buttons[3];
 static GtkCssProvider *styles;
 static AppIndicator *tray;
 static GSettings *desktop;
-static gboolean available, loading;
+static gboolean available, loading, start_hidden;
 static int theme_mode;
 static Feedback prefs;
-static char *path;
+static char *path, *autostart_path;
 
 static gboolean is_dark_theme(void) {
     if (theme_mode == 1) return FALSE;
@@ -109,14 +112,108 @@ static void appearance(void) {
     sync_classes();
 }
 
+static gboolean autostart_enabled(void) {
+    g_autoptr(GKeyFile) file = g_key_file_new();
+    if (!g_key_file_load_from_file(file, autostart_path, G_KEY_FILE_NONE, NULL))
+        return FALSE;
+    if (g_key_file_get_boolean(file, "Desktop Entry", "Hidden", NULL))
+        return FALSE;
+    g_autoptr(GError) err = NULL;
+    gboolean enabled = g_key_file_get_boolean(file, "Desktop Entry", "X-GNOME-Autostart-enabled", &err);
+    return err ? TRUE : enabled;
+}
+
+static char *quote_desktop_exec(const char *arg) {
+    gboolean needs_quote = FALSE;
+    for (const char *p = arg; *p; ++p) {
+        if (*p == ' ' || *p == '\t' || *p == '"' || *p == '\\' || *p == '$' || *p == '`') {
+            needs_quote = TRUE;
+            break;
+        }
+    }
+    if (!needs_quote) return g_strdup(arg);
+    GString *out = g_string_new("\"");
+    for (const char *p = arg; *p; ++p) {
+        if (*p == '"' || *p == '\\' || *p == '$' || *p == '`')
+            g_string_append_c(out, '\\');
+        g_string_append_c(out, *p);
+    }
+    g_string_append_c(out, '"');
+    return g_string_free(out, FALSE);
+}
+
+static gboolean set_autostart(gboolean enabled) {
+    if (!enabled)
+        return g_remove(autostart_path) == 0 || errno == ENOENT;
+
+    const char *appimage = g_getenv("APPIMAGE");
+    g_autofree char *self_exe = NULL;
+    const char *exec_bin = "copyglow";
+    if (appimage && *appimage) {
+        exec_bin = appimage;
+    } else {
+        self_exe = g_file_read_link("/proc/self/exe", NULL);
+        if (self_exe && *self_exe && g_strcmp0(self_exe, "/usr/bin/copyglow") != 0)
+            exec_bin = self_exe;
+    }
+    g_autofree char *quoted = quote_desktop_exec(exec_bin);
+    g_autofree char *exec_line = g_strdup_printf("%s --background", quoted);
+
+    g_autoptr(GKeyFile) file = g_key_file_new();
+    g_key_file_set_string(file, "Desktop Entry", "Type", "Application");
+    g_key_file_set_string(file, "Desktop Entry", "Name", "CopyGlow");
+    g_key_file_set_string(file, "Desktop Entry", "Comment", "Show a brief copy confirmation near the pointer");
+    g_key_file_set_string(file, "Desktop Entry", "Comment[zh_CN]", "在鼠标旁短暂显示复制提示");
+    g_key_file_set_string(file, "Desktop Entry", "Exec", exec_line);
+    g_key_file_set_string(file, "Desktop Entry", "Icon", "copyglow");
+    g_key_file_set_string(file, "Desktop Entry", "Categories", "Utility;");
+    g_key_file_set_boolean(file, "Desktop Entry", "Terminal", FALSE);
+    g_key_file_set_boolean(file, "Desktop Entry", "X-GNOME-Autostart-enabled", TRUE);
+
+    g_autofree char *dir = g_path_get_dirname(autostart_path);
+    return g_mkdir_with_parents(dir, 0700) == 0 &&
+           g_key_file_save_to_file(file, autostart_path, NULL);
+}
+
+static void sync_autostart_switch(void) {
+    loading = TRUE;
+    gtk_switch_set_active(GTK_SWITCH(autostart_toggle), autostart_enabled());
+    loading = FALSE;
+}
+
+static void on_autostart_toggled(void) {
+    if (loading) return;
+    gboolean desired = gtk_switch_get_active(GTK_SWITCH(autostart_toggle));
+    if (!set_autostart(desired)) {
+        sync_autostart_switch();
+        gtk_label_set_text(GTK_LABEL(status_label), "无法更新开机自启设置");
+    } else {
+        gtk_label_set_text(GTK_LABEL(status_label),
+                           !available ? "复制提示需要 X11 会话" :
+                           prefs.enabled ? "不读取剪贴板或选中的文字" : "复制提示已暂停");
+    }
+}
+
 static void update_ui(void) {
     prefs.enabled = gtk_switch_get_active(GTK_SWITCH(toggle));
+    if (tray_toggle) {
+        gboolean prev = loading;
+        loading = TRUE;
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(tray_toggle), prefs.enabled);
+        loading = prev;
+    }
     appearance();
     gtk_label_set_text(GTK_LABEL(status_pill_text),
                        !available ? "需 X11" : prefs.enabled ? "运行中" : "已暂停");
     gtk_label_set_text(GTK_LABEL(status_label),
                        !available ? "复制提示需要 X11 会话" :
                        prefs.enabled ? "不读取剪贴板或选中的文字" : "复制提示已暂停");
+}
+
+static void on_tray_toggled(GtkCheckMenuItem *item, gpointer data) {
+    (void)data;
+    if (loading) return;
+    gtk_switch_set_active(GTK_SWITCH(toggle), gtk_check_menu_item_get_active(item));
 }
 
 static void save_prefs(void) {
@@ -158,7 +255,11 @@ static gboolean on_key_press(GtkWidget *w, GdkEventKey *ev, gpointer data) {
     return FALSE;
 }
 
-static void present(void) { gtk_window_present(GTK_WINDOW(window)); }
+static void present(void) {
+    sync_autostart_switch();
+    gtk_widget_show_all(window);
+    gtk_window_present(GTK_WINDOW(window));
+}
 static void quit(void) { g_application_quit(g_application_get_default()); }
 
 static GtkWidget *make_label(const char *text, const char *cls) {
@@ -228,11 +329,28 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_box_pack_start(GTK_BOX(card), row1, FALSE, FALSE, 0);
 
     // Divider
-    GtkWidget *div = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_style_context_add_class(gtk_widget_get_style_context(div), "divider");
-    gtk_box_pack_start(GTK_BOX(card), div, FALSE, FALSE, 0);
+    GtkWidget *div1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(div1), "divider");
+    gtk_box_pack_start(GTK_BOX(card), div1, FALSE, FALSE, 0);
 
-    // Row 2: Theme segmented control
+    // Row 2: Autostart switch
+    GtkWidget *row_auto = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_container_set_border_width(GTK_CONTAINER(row_auto), 13);
+    GtkWidget *ra_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_box_pack_start(GTK_BOX(ra_text), make_label("开机自动启动", "row-title"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ra_text), make_label("登录桌面时在托盘静默运行", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row_auto), ra_text, TRUE, TRUE, 0);
+    autostart_toggle = gtk_switch_new();
+    gtk_widget_set_valign(autostart_toggle, GTK_ALIGN_CENTER);
+    gtk_box_pack_end(GTK_BOX(row_auto), autostart_toggle, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), row_auto, FALSE, FALSE, 0);
+
+    // Divider
+    GtkWidget *div2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(div2), "divider");
+    gtk_box_pack_start(GTK_BOX(card), div2, FALSE, FALSE, 0);
+
+    // Row 3: Theme segmented control
     GtkWidget *row2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
     gtk_container_set_border_width(GTK_CONTAINER(row2), 13);
     GtkWidget *r2_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
@@ -258,9 +376,11 @@ static void activate(GtkApplication *app, gpointer data) {
     // Load preferences
     loading = TRUE;
     path = g_build_filename(g_get_user_config_dir(), "copyglow", "settings.ini", NULL);
+    autostart_path = g_build_filename(g_get_user_config_dir(), "autostart", "com.eazedyu.copyglow.desktop", NULL);
     g_autoptr(GKeyFile) file = g_key_file_new();
     g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, NULL);
     gtk_switch_set_active(GTK_SWITCH(toggle), !g_key_file_get_boolean(file, "feedback", "paused", NULL));
+    gtk_switch_set_active(GTK_SWITCH(autostart_toggle), autostart_enabled());
     int mode = g_key_file_get_integer(file, "feedback", "theme", NULL);
     theme_mode = (mode >= 0 && mode <= 2) ? mode : 0;
     loading = FALSE;
@@ -279,28 +399,57 @@ static void activate(GtkApplication *app, gpointer data) {
     g_signal_connect(gtk_settings_get_default(), "notify::gtk-enable-animations", G_CALLBACK(appearance), NULL);
     g_signal_connect(window, "notify::scale-factor", G_CALLBACK(appearance), NULL);
     g_signal_connect(toggle, "notify::active", G_CALLBACK(save_prefs), NULL);
+    g_signal_connect(autostart_toggle, "notify::active", G_CALLBACK(on_autostart_toggled), NULL);
 
     available = GDK_IS_X11_DISPLAY(gdk_display_get_default()) && feedback_start(&prefs);
     gtk_widget_set_sensitive(toggle, available);
     gtk_widget_set_sensitive(preview, available);
-    update_ui();
 
     tray = app_indicator_new("copyglow", "copyglow", APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
+    app_indicator_set_title(tray, "CopyGlow");
     GtkWidget *menu = gtk_menu_new();
+    tray_toggle = gtk_check_menu_item_new_with_label("启用复制提示");
+    gtk_widget_set_sensitive(tray_toggle, available);
+    GtkWidget *preview_item = gtk_menu_item_new_with_label("预览提示");
+    gtk_widget_set_sensitive(preview_item, available);
     GtkWidget *settings_item = gtk_menu_item_new_with_label("打开设置");
     GtkWidget *exit_item = gtk_menu_item_new_with_label("退出 CopyGlow");
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), tray_toggle);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), preview_item);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), settings_item);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), exit_item);
+    g_signal_connect(tray_toggle, "toggled", G_CALLBACK(on_tray_toggled), NULL);
+    g_signal_connect(preview_item, "activate", G_CALLBACK(feedback_preview), NULL);
     g_signal_connect(settings_item, "activate", G_CALLBACK(present), NULL);
     g_signal_connect(exit_item, "activate", G_CALLBACK(quit), NULL);
     gtk_widget_show_all(menu);
     app_indicator_set_menu(tray, GTK_MENU(menu));
+    app_indicator_set_secondary_activate_target(tray, settings_item);
     app_indicator_set_status(tray, APP_INDICATOR_STATUS_ACTIVE);
-    gtk_widget_show_all(window);
+
+    update_ui();
+    gtk_widget_show_all(root);
+    if (!start_hidden)
+        gtk_widget_show(window);
+}
+
+static gint on_local_options(GApplication *app, GVariantDict *opts, gpointer data) {
+    (void)app; (void)data;
+    if (g_variant_dict_contains(opts, "background"))
+        start_hidden = TRUE;
+    return -1;
 }
 
 int main(int argc, char **argv) {
+    static const GOptionEntry options[] = {
+        {"background", 'b', 0, G_OPTION_ARG_NONE, NULL, "Start minimized to the system tray", NULL},
+        {NULL, 0, 0, 0, NULL, NULL, NULL}
+    };
     g_autoptr(GtkApplication) app = gtk_application_new("com.eazedyu.copyglow", (GApplicationFlags)0);
+    g_application_add_main_option_entries(G_APPLICATION(app), options);
+    g_signal_connect(app, "handle-local-options", G_CALLBACK(on_local_options), NULL);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
     int result = g_application_run(G_APPLICATION(app), argc, argv);
     feedback_stop();
@@ -308,5 +457,6 @@ int main(int argc, char **argv) {
     g_clear_object(&desktop);
     g_clear_object(&tray);
     g_free(path);
+    g_free(autostart_path);
     return result;
 }

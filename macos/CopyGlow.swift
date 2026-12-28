@@ -8,19 +8,21 @@ private let showSettingsNotification = Notification.Name("com.eazedyu.copyglow.s
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private let indicator = CopyIndicator()
   private var statusItem: NSStatusItem?
+  private var toggleMenuItem: NSMenuItem?
   private var watcher: Timer?
   private var lastChange = 0
-  private lazy var settings = SettingsWindow(
-    onEnabledChange: { [weak self] in self?.updateMonitoring() },
-    preview: { [weak self] in self?.indicator.show() }
-  )
+  private var settingsWindow: SettingsWindow?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     Preferences.applyAppearance()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(systemSymbolName: "checkmark.square", accessibilityDescription: "CopyGlow")
-    item.button?.toolTip = "CopyGlow"
     let menu = NSMenu()
+    let toggleItem = menu.addItem(withTitle: "启用复制提示", action: #selector(toggleFromMenu(_:)), keyEquivalent: "")
+    toggleItem.target = self
+    toggleMenuItem = toggleItem
+    menu.addItem(withTitle: "预览提示", action: #selector(previewFromMenu(_:)), keyEquivalent: "").target = self
+    menu.addItem(.separator())
     menu.addItem(withTitle: "设置…", action: #selector(showSettings(_:)), keyEquivalent: ",").target = self
     menu.addItem(.separator())
     menu.addItem(withTitle: "退出 CopyGlow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
@@ -31,7 +33,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       self, selector: #selector(showSettings(_:)), name: showSettingsNotification, object: nil
     )
     updateMonitoring()
-    showSettings(nil)
+    if !launchedInBackground() {
+      showSettings(nil)
+    }
+  }
+
+  private func launchedInBackground() -> Bool {
+    if CommandLine.arguments.contains("--background") {
+      return true
+    }
+    guard let event = NSAppleEventManager.shared().currentAppleEvent,
+          event.eventID == AEEventID(kAEOpenApplication),
+          let prop = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))
+    else {
+      return false
+    }
+    return prop.enumCodeValue == DescType(keyAELaunchedAsLogInItem)
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -40,11 +57,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc private func showSettings(_ sender: Any?) {
+    if settingsWindow == nil {
+      settingsWindow = SettingsWindow(
+        onEnabledChange: { [weak self] in self?.updateMonitoring() },
+        preview: { [weak self] in self?.indicator.show() }
+      )
+    }
+    settingsWindow?.syncState()
     NSApp.activate(ignoringOtherApps: true)
-    settings.makeKeyAndOrderFront(nil)
+    settingsWindow?.makeKeyAndOrderFront(nil)
+  }
+
+  @objc private func toggleFromMenu(_ sender: Any?) {
+    Preferences.enabled.toggle()
+    updateMonitoring()
+    settingsWindow?.syncState()
+  }
+
+  @objc private func previewFromMenu(_ sender: Any?) {
+    indicator.show()
+  }
+
+  private func updateStatusItem() {
+    let live = Preferences.enabled
+    statusItem?.button?.appearsDisabled = !live
+    statusItem?.button?.toolTip = live ? "CopyGlow — 运行中" : "CopyGlow — 已暂停"
+    toggleMenuItem?.state = live ? .on : .off
   }
 
   private func updateMonitoring() {
+    updateStatusItem()
     watcher?.invalidate()
     watcher = nil
     guard Preferences.enabled else {
