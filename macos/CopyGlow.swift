@@ -16,7 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     Preferences.applyAppearance()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    item.button?.image = NSImage(systemSymbolName: "checkmark.square", accessibilityDescription: "CopyGlow")
+    let trayIcon = NSImage(named: "tray") ?? NSImage(systemSymbolName: "checkmark.square", accessibilityDescription: "CopyGlow")
+    trayIcon?.size = NSSize(width: 16, height: 16)
+    item.button?.image = trayIcon
     let menu = NSMenu()
     let toggleItem = menu.addItem(withTitle: "启用复制提示", action: #selector(toggleFromMenu(_:)), keyEquivalent: "")
     toggleItem.target = self

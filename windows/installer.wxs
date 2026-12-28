@@ -4,6 +4,8 @@
            Manufacturer="Eazed-Yu" UpgradeCode="51C882CA-D3D3-4EF3-B28B-92AE059EB346">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
     <MajorUpgrade DowngradeErrorMessage="A newer CopyGlow is already installed."/>
+    <Icon Id="CopyGlow.ico" SourceFile="icon.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="CopyGlow.ico"/>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramMenuFolder"/>

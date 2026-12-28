@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the platform icons from the SVG sources. Needs PyGObject and librsvg's pixbuf loader."""
+"""Regenerate the platform icons from icon.png and icon-small.svg. Needs PyGObject and librsvg's pixbuf loader."""
 import struct
 from pathlib import Path
 
@@ -12,14 +12,20 @@ repo = here.parent.parent
 
 
 def png(size):
-    source = here / ("icon-small.svg" if size <= 32 else "icon.svg")
+    source = here / ("icon-small.svg" if size <= 32 else "icon.png")
     image = GdkPixbuf.Pixbuf.new_from_file_at_size(str(source), size, size)
     return bytes(image.save_to_bufferv("png", [], [])[1])
 
 
-(repo / "linux/copyglow.png").write_bytes(png(512))
+for size in (16, 22, 24, 32, 48, 64, 128, 256, 512):
+    name = "copyglow" if size == 512 else f"icons/{size}/copyglow"
+    path = repo / f"linux/{name}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png(size))
 
-sizes = [16, 24, 32, 48, 64, 128, 256]
+(repo / "macos/tray.png").write_bytes(png(32))
+
+sizes = [16, 20, 24, 28, 32, 40, 48, 64, 128, 256]
 images = [png(size) for size in sizes]
 offset = 6 + 16 * len(sizes)
 header = struct.pack("<3H", 0, 1, len(sizes))

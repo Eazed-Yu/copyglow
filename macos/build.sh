@@ -14,7 +14,7 @@ cp "$source_dir/Info.plist" "$contents/Info.plist"
 version=$(tr -d '\r\n' < "$source_dir/../VERSION")
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
-cp "$source_dir/icon.icns" "$contents/Resources/icon.icns"
+cp "$source_dir/icon.icns" "$source_dir/tray.png" "$contents/Resources/"
 
 xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -O \
   -target "$(uname -m)-apple-macosx13.0" \

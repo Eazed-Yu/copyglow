@@ -6,8 +6,8 @@ OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\CopyGlow"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-Icon "icon.ico"
-UninstallIcon "icon.ico"
+!define MUI_ICON "icon.ico"
+!define MUI_UNICON "icon.ico"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CopyGlow"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM

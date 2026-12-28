@@ -1,7 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <title>CopyGlow, 16–32 px</title>
-  <rect width="16" height="16" rx="3.5" fill="#000"/>
-  <path d="M3.5 9.5V4.5a1 1 0 0 1 1-1h5" fill="none" stroke="#a1a1a1" stroke-width="1" stroke-linecap="round"/>
-  <rect x="5" y="5" width="9" height="9" rx="1.5" fill="#fff"/>
-  <path d="M7.25 9.6l1.65 1.65 2.9-3.4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="jade" x2="0.55" y2="1">
+      <stop stop-color="#74c69c"/>
+      <stop offset="1" stop-color="#318461"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linejoin="round">
+    <g transform="rotate(-9 6 8)">
+      <rect x="1.3" y="1.3" width="9.5" height="13" rx="1.4" fill="#f6f2e6" stroke="#b8ac93" stroke-width=".7"/>
+      <rect x="2.4" y="3" width="6" height="1.5" rx=".4" fill="#b3d6c6"/>
+    </g>
+    <g transform="rotate(6 8.5 8.5)">
+      <rect x="3.5" y="2.6" width="9.8" height="12.4" rx="1.4" fill="#fffdf6" stroke="#c4b9a2" stroke-width=".75"/>
+      <rect x="4.7" y="3.9" width="7.4" height="1.6" rx=".45" fill="#a4d5bd"/>
+      <path d="M5 7h6.6M5 9h2.2M5 11h1.5" stroke="#c5b99f" stroke-width=".8" stroke-linecap="round"/>
+    </g>
+    <rect x="7" y="8" width="8.75" height="6" rx="3" fill="url(#jade)" stroke="#318461" stroke-width=".45"/>
+    <path d="M9.5 11l1.35 1.35 2.5-2.7" fill="none" stroke="white" stroke-width="1.35" stroke-linecap="round"/>
+  </g>
 </svg>

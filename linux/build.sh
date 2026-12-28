@@ -9,6 +9,10 @@ libs=(gtk+-3.0 ayatana-appindicator3-0.1 x11 xfixes xext xrandr cairo-xlib pango
 cc -std=c11 -Wall -Wextra -Werror -O2 linux/feedback.c linux/settings.c \
   -o "$root/usr/bin/copyglow" $(pkg-config --cflags --libs "${libs[@]}") -lm
 install -Dm644 linux/copyglow.png "$root/usr/share/icons/hicolor/512x512/apps/copyglow.png"
+for icon in linux/icons/*/copyglow.png; do
+  size=$(basename "$(dirname "$icon")")
+  install -Dm644 "$icon" "$root/usr/share/icons/hicolor/${size}x${size}/apps/copyglow.png"
+done
 id=com.eazedyu.copyglow
 install -Dm644 "linux/$id.desktop" "$root/usr/share/applications/$id.desktop"
 install -Dm644 "linux/$id.appdata.xml" "$root/usr/share/metainfo/$id.appdata.xml"
