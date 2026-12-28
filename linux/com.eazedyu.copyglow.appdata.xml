@@ -4,10 +4,10 @@
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
   <name>CopyGlow</name>
-  <summary>Show a brief check mark beside the pointer when copying</summary>
-  <summary xml:lang="zh-CN">复制时在鼠标旁短暂显示对勾</summary>
+  <summary>Show a brief copy confirmation near the pointer</summary>
+  <summary xml:lang="zh-CN">在鼠标旁短暂显示复制提示</summary>
   <description>
-    <p>CopyGlow listens for clipboard ownership changes on X11 and draws a small check mark without interrupting the active application. It never reads the clipboard contents.</p>
+    <p>CopyGlow listens for clipboard ownership changes on X11 and shows a brief confirmation beside the pointer without interrupting the active application. It never reads the clipboard contents.</p>
     <p>Choose a light or dark appearance, follow your desktop theme, or pause feedback from the settings window.</p>
   </description>
   <launchable type="desktop-id">com.eazedyu.copyglow.desktop</launchable>

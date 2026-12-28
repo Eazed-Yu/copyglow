@@ -3,6 +3,7 @@
 mod feedback;
 mod preferences;
 mod settings;
+mod ui;
 
 use feedback::Feedback;
 use preferences::{Preferences, Store};
@@ -62,7 +63,7 @@ impl App {
         } else if !self.listening.get() {
             "无法监听剪贴板变化，请重新开启提示"
         } else {
-            "仅监听剪贴板变化，不读取内容"
+            "不读取剪贴板内容或所选文字"
         }
     }
 
@@ -178,7 +179,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         return DefWindowProcW(hwnd, msg, wp, lp);
     };
     match msg {
-        WM_CLIPBOARDUPDATE if app.listening.get() => app.preview(),
+        WM_CLIPBOARDUPDATE if app.listening.get() => {
+            app.preview();
+        }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
             app.refresh(hwnd);
         }
@@ -199,7 +202,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             settings::PREVIEW | IDOK => app.preview(),
-            settings::TOGGLE | settings::SYSTEM..=settings::DARK => {
+            settings::TOGGLE..=settings::DARK => {
                 let prefs = settings::read(hwnd);
                 app.prefs.set(prefs);
                 app.update_listener(hwnd);

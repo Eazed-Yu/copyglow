@@ -22,6 +22,7 @@ try {
     New-Item -Type Directory -Force "$stage\data", $out | Out-Null
     Copy-Item "target\$target\release\copyglow.exe" "$stage\CopyGlow.exe" -Force
     Copy-Item "$root\LICENSE" "$stage\LICENSE" -Force
+    Copy-Item "$PSScriptRoot\CPUI-NOTICE.txt" "$stage\CPUI-NOTICE.txt" -Force
     $exe = [IO.File]::ReadAllBytes("$stage\CopyGlow.exe")
     $pe = [BitConverter]::ToInt32($exe, 60)
     $machine = [BitConverter]::ToUInt16($exe, $pe + 4)
@@ -33,7 +34,7 @@ try {
     Invoke-BuildTool "$wix\light.exe" @('-nologo','-out',"$stage\app.msi","$stage\app.wixobj")
     Copy-Item "$stage\app.msi" "$out\$base.msi" -Force
     'Keep this directory next to CopyGlow.exe for portable preferences.' | Set-Content "$stage\data\portable.txt"
-    Compress-Archive -LiteralPath "$stage\CopyGlow.exe","$stage\LICENSE","$stage\data" -DestinationPath "$out\$base-portable.zip" -Force
+    Compress-Archive -LiteralPath "$stage\CopyGlow.exe","$stage\LICENSE","$stage\CPUI-NOTICE.txt","$stage\data" -DestinationPath "$out\$base-portable.zip" -Force
     Get-ChildItem "$out\$base*" | Select-Object Name,Length
 } finally {
     Pop-Location

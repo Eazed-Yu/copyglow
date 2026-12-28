@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=CopyGlow
-Comment=Show a small check mark beside the pointer when copying
-Comment[zh_CN]=复制时在鼠标旁显示小勾
+Comment=Show a brief copy confirmation near the pointer
+Comment[zh_CN]=在鼠标旁短暂显示复制提示
 Exec=copyglow
 Icon=copyglow
 Categories=Utility;

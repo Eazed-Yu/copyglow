@@ -13,7 +13,7 @@ cargo test --manifest-path windows/Cargo.toml --locked
 ./windows/build.ps1 -Arch arm64
 ```
 
-`windows/src/feedback.rs` 负责鼠标定位、逐像素绘制和窗口生命周期。仅在提示可见时采样指针。设置和托盘使用 Win32。安装版将偏好存到当前用户注册表，便携版优先使用程序旁边的 `data/settings.ini`。
+Windows 使用 Win32 管理原生窗口、输入、托盘和剪贴板通知。设置界面与「已复制 ✓」提示通过 `windows/src/ui.rs` 共享 CPUI 渲染器。`windows/src/feedback.rs` 在复制时采样一次指针坐标，负责定位、勾号绘制和淡入淡出。安装版将偏好存到当前用户注册表，便携版优先使用程序旁边的 `data/settings.ini`。
 
 打包脚本检查 PE 架构，按清单收集文件。NSIS 安装到用户目录，WiX 生成整机安装包。便携包包含程序、许可证和偏好目录。更新 Windows 版本时保持安装程序标识稳定。
 

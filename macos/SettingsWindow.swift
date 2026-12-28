@@ -179,7 +179,7 @@ final class SettingsWindow: NSWindow {
 
     let enabledText = NSStackView(views: [
       label("启用复制提示", size: 13, weight: .medium),
-      label("复制时在光标旁弹出轻盈弹性小勾", size: 11, color: .secondaryLabelColor)
+      label("在鼠标旁显示「已复制 ✓」", size: 11, color: .secondaryLabelColor)
     ])
     enabledText.orientation = .vertical
     enabledText.alignment = .leading

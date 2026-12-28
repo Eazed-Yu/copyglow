@@ -1,4 +1,5 @@
 use crate::preferences::{Preferences, Theme};
+use cpui_render::{Color, Font, FontWeight, Frame, Rect};
 use std::{
     mem::size_of,
     ptr::{null, null_mut},
@@ -202,10 +203,6 @@ pub unsafe fn refresh(hwnd: HWND, dark: bool) {
     RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 
-fn swap_rb(rgb: u32) -> u32 {
-    rgb.swap_bytes() >> 8
-}
-
 fn mix(a: u32, b: u32, amount: f32) -> u32 {
     let channel = |shift: u32| {
         let from = ((a >> shift) & 255) as f32;
@@ -279,95 +276,125 @@ impl Palette {
     }
 }
 
+fn rect([x, y, right, bottom]: [i32; 4]) -> Rect {
+    Rect::new(x as f32, y as f32, (right - x) as f32, (bottom - y) as f32)
+}
+
+fn label(frame: &mut Frame<'_>, bounds: Rect, value: &str, font: Font, color: u32, center: bool) {
+    let metrics = frame.metrics(font);
+    let baseline = bounds.y + (bounds.h + metrics.ascent - metrics.descent) / 2.;
+    let x = if center {
+        bounds.x + (bounds.w - frame.measure(font, value)) / 2.
+    } else {
+        bounds.x
+    };
+    frame.text(font, (x, baseline), value, Color::hex(color), bounds);
+}
+
+fn panel(frame: &mut Frame<'_>, r: Rect, radius: f32, fill: u32, edge: u32) {
+    frame.rounded(r, radius, Color::hex(edge));
+    frame.rounded(
+        Rect::new(r.x + 1., r.y + 1., r.w - 2., r.h - 2.),
+        radius - 1.,
+        Color::hex(fill),
+    );
+}
+
+unsafe fn present(dc: HDC, r: RECT, dpi: u32, paint: impl FnMut(&mut Frame<'_>)) -> bool {
+    let Some(image) = crate::ui::draw(r.right - r.left, r.bottom - r.top, dpi as f32 / 96., paint)
+    else {
+        return false;
+    };
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: image.width as i32,
+            biHeight: -(image.height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    SetDIBitsToDevice(
+        dc,
+        r.left,
+        r.top,
+        image.width,
+        image.height,
+        0,
+        0,
+        0,
+        image.height,
+        image.pixels.as_ptr().cast(),
+        &info,
+        DIB_RGB_COLORS,
+    ) != 0
+}
+
+fn draw_settings(frame: &mut Frame<'_>, c: Palette, enabled: bool, status: &str) {
+    let normal = Font::ui(11.);
+    let medium = Font::ui(13.).weight(FontWeight::MEDIUM);
+    frame.rect(frame.bounds(), Color::hex(c.bg));
+    label(
+        frame,
+        rect([20, 16, 128, 46]),
+        "CopyGlow",
+        Font::ui(16.).bold(),
+        c.text,
+        false,
+    );
+    panel(frame, rect([112, 21, 174, 41]), 10., c.pill_bg, c.border);
+    frame.rounded(
+        rect([121, 28, 127, 34]),
+        3.,
+        Color::hex(if enabled { c.live } else { c.subtle }),
+    );
+    label(
+        frame,
+        rect([131, 21, 170, 41]),
+        if enabled { "运行中" } else { "已暂停" },
+        normal,
+        c.muted,
+        false,
+    );
+    panel(frame, rect(CARD), 10., c.card, c.border);
+    frame.rect(rect([21, 120, 403, 121]), Color::hex(c.divider));
+    label(
+        frame,
+        rect([34, 129, 210, 149]),
+        "外观主题",
+        medium,
+        c.text,
+        false,
+    );
+    label(
+        frame,
+        rect([34, 149, 210, 167]),
+        "设置面板与提示配色",
+        normal,
+        c.muted,
+        false,
+    );
+    panel(frame, rect(TRACK), 7., c.track, c.border);
+    label(
+        frame,
+        rect([22, 189, 404, 207]),
+        status,
+        normal,
+        c.muted,
+        false,
+    );
+}
+
 pub unsafe fn paint(hwnd: HWND, c: Palette, enabled: bool, status: &str) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut ps);
-    let s = Scale(GetDpiForWindow(hwnd) as i32);
-
-    fill(dc, ps.rcPaint, c.bg);
-
-    // Header: Title + Status Pill
-    text(
-        dc,
-        s.rect([20, 16, 128, 46]),
-        "CopyGlow",
-        s.px(16),
-        FW_BOLD,
-        c.text,
-        DT_LEFT,
-    );
-    let pill = s.rect([112, 21, 174, 41]);
-    rounded_bordered(dc, pill, s.px(10), c.pill_bg, c.border, c.bg, s.px(1).max(1));
-    let dot = s.rect([121, 28, 127, 34]);
-    rounded(
-        dc,
-        dot,
-        s.px(3),
-        if enabled { c.live } else { c.subtle },
-        c.pill_bg,
-    );
-    text(
-        dc,
-        s.rect([131, 21, 170, 41]),
-        if enabled { "运行中" } else { "已暂停" },
-        s.px(11),
-        FW_MEDIUM,
-        c.muted,
-        DT_LEFT,
-    );
-
-    // General Card
-    rounded_bordered(
-        dc,
-        s.rect(CARD),
-        s.px(10),
-        c.card,
-        c.border,
-        c.bg,
-        s.px(1).max(1),
-    );
-    fill(dc, s.rect([21, 120, 403, 121]), c.divider);
-
-    // Theme Row Labels
-    text(
-        dc,
-        s.rect([34, 129, 210, 149]),
-        "外观主题",
-        s.px(13),
-        FW_MEDIUM,
-        c.text,
-        DT_LEFT,
-    );
-    text(
-        dc,
-        s.rect([34, 149, 210, 167]),
-        "设置面板与提示配色",
-        s.px(11),
-        FW_NORMAL,
-        c.muted,
-        DT_LEFT,
-    );
-    rounded_bordered(
-        dc,
-        s.rect(TRACK),
-        s.px(7),
-        c.track,
-        c.border,
-        c.card,
-        s.px(1).max(1),
-    );
-
-    // Footer Status
-    text(
-        dc,
-        s.rect([22, 189, 404, 207]),
-        status,
-        s.px(11),
-        FW_NORMAL,
-        c.muted,
-        DT_LEFT,
-    );
-
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    present(dc, client, GetDpiForWindow(hwnd), |frame| {
+        draw_settings(frame, c, enabled, status)
+    });
     EndPaint(hwnd, &ps);
 }
 
@@ -381,227 +408,98 @@ pub unsafe fn draw_control(hwnd: HWND, lp: LPARAM, c: Palette) -> LRESULT {
     if draw.dwDrawStage != CDDS_PREPAINT {
         return CDRF_DODEFAULT as isize;
     }
-    let s = Scale(GetDpiForWindow(hwnd) as i32);
-    let dc = draw.hdc;
-    let r = draw.rc;
-    let label = LABELS[(id - PREVIEW) as usize];
+    let title = LABELS[(id - PREVIEW) as usize];
     let down = draw.uItemState & CDIS_SELECTED != 0;
     let hot = draw.uItemState & CDIS_HOT != 0;
     let checked = SendMessageW(header.hwndFrom, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
     let focus = GetFocus() == header.hwndFrom
         && SendMessageW(header.hwndFrom, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0;
-    let bw = s.px(1).max(1);
-
-    if id == TOGGLE {
-        fill(dc, r, c.card);
-        text(
-            dc,
-            s.rect([12, 9, 290, 29]),
-            label,
-            s.px(13),
-            FW_MEDIUM,
-            c.text,
-            DT_LEFT,
-        );
-        text(
-            dc,
-            s.rect([12, 29, 290, 47]),
-            "复制时在光标旁弹出轻盈弹性小勾",
-            s.px(11),
-            FW_NORMAL,
-            c.muted,
-            DT_LEFT,
-        );
-        let rail = s.rect([330, 17, 368, 37]);
-        let mut color = if checked { c.accent } else { c.switch_off };
-        if hot || down {
-            color = mix(color, c.text, 0.12);
-        }
-        if focus {
-            rounded(dc, inset(rail, -s.px(3)), s.px(13), c.accent, c.card);
-            rounded(dc, inset(rail, -s.px(1)), s.px(11), c.card, c.accent);
-        }
-        rounded(dc, rail, s.px(10), color, c.card);
-        let mut thumb = inset(rail, s.px(2));
-        let diameter = thumb.bottom - thumb.top;
-        if checked {
-            thumb.left = thumb.right - diameter;
+    let painted = present(draw.hdc, draw.rc, GetDpiForWindow(hwnd), |frame| {
+        let bounds = frame.bounds();
+        let medium = Font::ui(12.).weight(FontWeight::MEDIUM);
+        if id == TOGGLE {
+            frame.rect(bounds, Color::hex(c.card));
+            label(
+                frame,
+                rect([12, 9, 290, 29]),
+                title,
+                Font::ui(13.).weight(FontWeight::MEDIUM),
+                c.text,
+                false,
+            );
+            label(
+                frame,
+                rect([12, 29, 290, 47]),
+                "在鼠标旁显示「已复制 ✓」",
+                Font::ui(11.),
+                c.muted,
+                false,
+            );
+            let mut color = if checked { c.accent } else { c.switch_off };
+            if hot || down {
+                color = mix(color, c.text, 0.12);
+            }
+            if focus {
+                frame.rounded(rect([327, 14, 371, 40]), 13., Color::hex(c.accent));
+                frame.rounded(rect([329, 16, 369, 38]), 11., Color::hex(c.card));
+            }
+            frame.rounded(rect([330, 17, 368, 37]), 10., Color::hex(color));
+            frame.rounded(
+                Rect::new(if checked { 350. } else { 332. }, 19., 16., 16.),
+                8.,
+                Color::hex(0xffffff),
+            );
+        } else if id == PREVIEW {
+            frame.rect(bounds, Color::hex(c.bg));
+            let bg = if down || hot { c.card_hover } else { c.card };
+            let edge = if focus {
+                c.accent
+            } else if down || hot {
+                c.seg_border
+            } else {
+                c.border
+            };
+            panel(frame, bounds, 7., bg, edge);
+            label(frame, bounds, title, medium, c.text, true);
         } else {
-            thumb.right = thumb.left + diameter;
+            frame.rect(bounds, Color::hex(c.track));
+            let bg = if checked {
+                c.seg_active
+            } else if hot || down {
+                mix(c.track, c.text, 0.05)
+            } else {
+                c.track
+            };
+            let edge = if focus {
+                c.accent
+            } else if checked {
+                c.seg_border
+            } else {
+                bg
+            };
+            panel(frame, bounds, 5., bg, edge);
+            let font = if checked {
+                Font::ui(12.).weight(FontWeight::SEMIBOLD)
+            } else {
+                Font::ui(12.)
+            };
+            label(
+                frame,
+                bounds,
+                title,
+                font,
+                if checked || hot { c.text } else { c.muted },
+                true,
+            );
         }
-        rounded(dc, thumb, diameter, 0xffffff, color);
-    } else if id == PREVIEW {
-        fill(dc, r, c.bg);
-        let mut bg = c.card;
-        let mut bd = c.border;
-        if down || hot {
-            bg = c.card_hover;
-            bd = c.seg_border;
-        }
-        if focus {
-            bd = c.accent;
-        }
-        rounded_bordered(dc, r, s.px(7), bg, bd, c.bg, bw);
-        text(dc, r, label, s.px(12), FW_MEDIUM, c.text, DT_CENTER);
+    });
+    if painted {
+        CDRF_SKIPDEFAULT as isize
     } else {
-        fill(dc, r, c.track);
-        let bg = if checked {
-            c.seg_active
-        } else if hot || down {
-            mix(c.track, c.text, 0.05)
-        } else {
-            c.track
-        };
-        let bd = if focus {
-            c.accent
-        } else if checked {
-            c.seg_border
-        } else {
-            bg
-        };
-        rounded_bordered(dc, r, s.px(5), bg, bd, c.track, bw);
-        text(
-            dc,
-            r,
-            label,
-            s.px(12),
-            if checked { FW_SEMIBOLD } else { FW_NORMAL },
-            if checked || hot { c.text } else { c.muted },
-            DT_CENTER,
-        );
+        CDRF_DODEFAULT as isize
     }
-    CDRF_SKIPDEFAULT as isize
 }
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
-}
-
-unsafe fn text(
-    dc: HDC,
-    mut r: RECT,
-    label: &str,
-    height: i32,
-    weight: u32,
-    color: u32,
-    align: u32,
-) {
-    let face = if label.is_ascii() {
-        w!("Segoe UI")
-    } else {
-        w!("Microsoft YaHei UI")
-    };
-    let font = CreateFontW(
-        -height,
-        0,
-        0,
-        0,
-        weight as i32,
-        0,
-        0,
-        0,
-        DEFAULT_CHARSET as u32,
-        0,
-        0,
-        CLEARTYPE_QUALITY as u32,
-        0,
-        face,
-    );
-    let old = SelectObject(dc, font);
-    let mode = SetBkMode(dc, TRANSPARENT as i32);
-    let previous = SetTextColor(dc, swap_rb(color));
-    DrawTextW(
-        dc,
-        wide(label).as_ptr(),
-        -1,
-        &mut r,
-        DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | align,
-    );
-    SetTextColor(dc, previous);
-    SetBkMode(dc, mode);
-    SelectObject(dc, old);
-    DeleteObject(font);
-}
-
-fn inset(r: RECT, by: i32) -> RECT {
-    RECT {
-        left: r.left + by,
-        top: r.top + by,
-        right: r.right - by,
-        bottom: r.bottom - by,
-    }
-}
-
-unsafe fn fill(dc: HDC, r: RECT, color: u32) {
-    let old = SetDCBrushColor(dc, swap_rb(color));
-    FillRect(dc, &r, GetStockObject(DC_BRUSH));
-    SetDCBrushColor(dc, old);
-}
-
-unsafe fn rounded_bordered(
-    dc: HDC,
-    r: RECT,
-    radius: i32,
-    fill_color: u32,
-    border_color: u32,
-    outer_bg: u32,
-    border_w: i32,
-) {
-    if border_color == fill_color {
-        rounded(dc, r, radius, fill_color, outer_bg);
-    } else {
-        rounded(dc, r, radius, border_color, outer_bg);
-        rounded(
-            dc,
-            inset(r, border_w),
-            (radius - border_w).max(0),
-            fill_color,
-            border_color,
-        );
-    }
-}
-
-unsafe fn rounded(dc: HDC, r: RECT, radius: i32, fg: u32, bg: u32) {
-    let (w, h) = (r.right - r.left, r.bottom - r.top);
-    if w <= 0 || h <= 0 {
-        return;
-    }
-    let radius = radius.min(w / 2).min(h / 2);
-    if radius <= 0 || fg == bg {
-        fill(dc, r, fg);
-        return;
-    }
-    let mut pixels = vec![fg; (w * h) as usize];
-    for y in 0..radius {
-        for x in 0..radius {
-            let dx = (radius - x) as f32 - 0.5;
-            let dy = (radius - y) as f32 - 0.5;
-            let coverage = (radius as f32 + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
-            let color = mix(bg, fg, coverage);
-            for row in [y, h - y - 1] {
-                pixels[(row * w + x) as usize] = color;
-                pixels[(row * w + w - x - 1) as usize] = color;
-            }
-        }
-    }
-    let mut info = BITMAPINFO::default();
-    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-    info.bmiHeader.biWidth = w;
-    info.bmiHeader.biHeight = -h;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    SetDIBitsToDevice(
-        dc,
-        r.left,
-        r.top,
-        w as u32,
-        h as u32,
-        0,
-        0,
-        0,
-        h as u32,
-        pixels.as_ptr().cast(),
-        &info,
-        DIB_RGB_COLORS,
-    );
 }

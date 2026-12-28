@@ -28,12 +28,16 @@ static gboolean is_dark_theme(void) {
     return prefer_dark || g_strrstr(lower, "dark") != NULL;
 }
 
-static void sync_classes(void) {
+static void highlight(GtkWidget **buttons, int selected) {
     for (int i = 0; i < 3; ++i) {
-        GtkStyleContext *ctx = gtk_widget_get_style_context(theme_buttons[i]);
-        if (i == theme_mode) gtk_style_context_add_class(ctx, "active");
+        GtkStyleContext *ctx = gtk_widget_get_style_context(buttons[i]);
+        if (i == selected) gtk_style_context_add_class(ctx, "active");
         else gtk_style_context_remove_class(ctx, "active");
     }
+}
+
+static void sync_classes(void) {
+    highlight(theme_buttons, theme_mode);
     GtkStyleContext *dot_ctx = gtk_widget_get_style_context(status_dot);
     if (available && prefs.enabled) gtk_style_context_add_class(dot_ctx, "live");
     else gtk_style_context_remove_class(dot_ctx, "live");
@@ -43,19 +47,9 @@ static void appearance(void) {
     GtkSettings *settings = gtk_settings_get_default();
     g_object_get(settings, "gtk-enable-animations", &prefs.animate, NULL);
     gboolean dark = is_dark_theme();
-    prefs.dark = dark;
     prefs.scale = gtk_widget_get_scale_factor(window);
 
-    // Open borderless luminous checkmark palette
-    if (dark) {
-        prefs.ink     = (RGB){0.200, 0.855, 0.780};
-        prefs.ink_end = (RGB){0.365, 0.765, 1.000};
-        prefs.glow    = (RGB){0.220, 0.745, 0.980};
-    } else {
-        prefs.ink     = (RGB){0.055, 0.700, 0.650};
-        prefs.ink_end = (RGB){0.145, 0.560, 0.960};
-        prefs.glow    = (RGB){1.000, 1.000, 1.000};
-    }
+    prefs.dark = dark;
 
     const char *bg          = dark ? "#0E0F12" : "#F6F8FB";
     const char *card        = dark ? "#15161B" : "#FFFFFF";
@@ -122,7 +116,7 @@ static void update_ui(void) {
                        !available ? "需 X11" : prefs.enabled ? "运行中" : "已暂停");
     gtk_label_set_text(GTK_LABEL(status_label),
                        !available ? "复制提示需要 X11 会话" :
-                       prefs.enabled ? "仅监听剪贴板变化，不读取内容" : "复制提示已暂停");
+                       prefs.enabled ? "不读取剪贴板或选中的文字" : "复制提示已暂停");
 }
 
 static void save_prefs(void) {
@@ -136,12 +130,23 @@ static void save_prefs(void) {
         gtk_label_set_text(GTK_LABEL(status_label), "无法保存设置");
 }
 
-static void on_theme_clicked(GtkButton *btn, gpointer data) {
+static void select_option(GtkButton *btn, gpointer data) {
     (void)btn;
-    int next = GPOINTER_TO_INT(data);
-    if (next == theme_mode) return;
-    theme_mode = next;
+    theme_mode = GPOINTER_TO_INT(data);
     save_prefs();
+}
+
+static GtkWidget *segments(GtkWidget **buttons, const char *labels[]) {
+    GtkWidget *track = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_style_context_add_class(gtk_widget_get_style_context(track), "seg-track");
+    gtk_widget_set_valign(track, GTK_ALIGN_CENTER);
+    for (int i = 0; i < 3; ++i) {
+        buttons[i] = gtk_button_new_with_label(labels[i]);
+        gtk_style_context_add_class(gtk_widget_get_style_context(buttons[i]), "seg-btn");
+        g_signal_connect(buttons[i], "clicked", G_CALLBACK(select_option), GINT_TO_POINTER(i));
+        gtk_box_pack_start(GTK_BOX(track), buttons[i], FALSE, FALSE, 0);
+    }
+    return track;
 }
 
 static gboolean on_key_press(GtkWidget *w, GdkEventKey *ev, gpointer data) {
@@ -201,7 +206,7 @@ static void activate(GtkApplication *app, gpointer data) {
 
     GtkWidget *preview = gtk_button_new_with_label("预览提示");
     gtk_style_context_add_class(gtk_widget_get_style_context(preview), "preview-btn");
-    gtk_widget_set_tooltip_text(preview, "在光标旁预览动效 (Ctrl+Enter)");
+    gtk_widget_set_tooltip_text(preview, "预览复制提示 (Ctrl+Enter)");
     g_signal_connect(preview, "clicked", G_CALLBACK(feedback_preview), NULL);
     gtk_box_pack_end(GTK_BOX(header), preview, FALSE, FALSE, 0);
 
@@ -215,7 +220,7 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_container_set_border_width(GTK_CONTAINER(row1), 13);
     GtkWidget *r1_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_box_pack_start(GTK_BOX(r1_text), make_label("启用复制提示", "row-title"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(r1_text), make_label("复制时在光标旁弹出轻盈弹性小勾", "row-desc"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r1_text), make_label("在鼠标旁显示「已复制 ✓」", "row-desc"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row1), r1_text, TRUE, TRUE, 0);
     toggle = gtk_switch_new();
     gtk_widget_set_valign(toggle, GTK_ALIGN_CENTER);
@@ -235,17 +240,8 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_box_pack_start(GTK_BOX(r2_text), make_label("设置面板与提示配色", "row-desc"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row2), r2_text, TRUE, TRUE, 0);
 
-    GtkWidget *seg_track = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    gtk_style_context_add_class(gtk_widget_get_style_context(seg_track), "seg-track");
-    gtk_widget_set_valign(seg_track, GTK_ALIGN_CENTER);
-    const char *theme_labels[3] = {"自动", "浅色", "深色"};
-    for (int i = 0; i < 3; ++i) {
-        theme_buttons[i] = gtk_button_new_with_label(theme_labels[i]);
-        gtk_style_context_add_class(gtk_widget_get_style_context(theme_buttons[i]), "seg-btn");
-        g_signal_connect(theme_buttons[i], "clicked", G_CALLBACK(on_theme_clicked), GINT_TO_POINTER(i));
-        gtk_box_pack_start(GTK_BOX(seg_track), theme_buttons[i], FALSE, FALSE, 0);
-    }
-    gtk_box_pack_end(GTK_BOX(row2), seg_track, FALSE, FALSE, 0);
+    const char *theme_labels[] = {"自动", "浅色", "深色"};
+    gtk_box_pack_end(GTK_BOX(row2), segments(theme_buttons, theme_labels), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(card), row2, FALSE, FALSE, 0);
 
     // Footer

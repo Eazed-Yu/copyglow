@@ -1,7 +1,7 @@
-//! Open, borderless spring-physics copy checkmark with squash-and-stretch.
+//! Capture the pointer once, so moving it never drags a confirmation across the screen.
+use cpui_render::{Color, ColorStop, Font, GradientShape, Rect, Snapshot, Stroke};
 use std::{
     cell::Cell,
-    f32::consts::FRAC_PI_2,
     mem::size_of,
     ptr::{null, null_mut},
     time::Instant,
@@ -15,18 +15,20 @@ use windows_sys::{
     },
 };
 
-const LIFETIME: u128 = 700;
-const EXIT_START: f32 = 540.0;
-const EXIT_MS: f32 = 160.0;
-const CANVAS: f32 = 32.0;
+const LIFETIME: u128 = 780;
 const TIMER: usize = 1;
+const WIDTH: f32 = 86.;
+const HEIGHT: f32 = 44.;
+const HOLD: u128 = 200;
+const EXIT: u128 = 610;
 
-#[derive(Clone, Copy)]
 struct Frame {
     start: Instant,
     dark: bool,
-    arriving: bool,
+    at: POINT,
+    scale: f32,
     animate: bool,
+    settled: Option<Snapshot>,
 }
 
 thread_local! {
@@ -72,21 +74,23 @@ impl Feedback {
                 (&mut motion as *mut i32).cast(),
                 0,
             );
-            let arriving = FRAME.get().is_none();
+            self.dismiss();
+            let Some((at, scale)) = pointer_position() else {
+                return;
+            };
             FRAME.set(Some(Frame {
                 start: Instant::now(),
                 dark,
-                arriving,
+                at,
+                scale,
+                settled: None,
                 animate: motion != 0,
             }));
-            if SetTimer(self.0, TIMER, 8, Some(tick)) == 0 {
+            if SetTimer(self.0, TIMER, 16, Some(tick)) == 0 {
                 self.dismiss();
                 return;
             }
             tick(self.0, 0, 0, 0);
-            if FRAME.get().is_some() {
-                ShowWindow(self.0, SW_SHOWNOACTIVATE);
-            }
         }
     }
 
@@ -116,269 +120,192 @@ unsafe fn hide(hwnd: HWND) {
     ShowWindow(hwnd, SW_HIDE);
 }
 
-fn axis(cursor: i32, min: i32, max: i32, offset: i32, size: i32) -> i32 {
-    let target = if cursor + offset + size <= max {
-        cursor + offset
+fn origin(point: POINT, area: RECT, scale: f32) -> POINT {
+    let px = |v: f32| (v * scale).round() as i32;
+    let (w, h, gap) = (px(WIDTH), px(HEIGHT), px(4.));
+    let x = if point.x + gap + w <= area.right {
+        point.x + gap
     } else {
-        cursor - offset - size
+        point.x - gap - w
     };
-    target.clamp(min, (max - size).max(min))
-}
-
-// Analytical second-order damped harmonic oscillator (mass = 1).
-fn spring_eval(t: f32, from: f32, target: f32, v0: f32, stiffness: f32, damping: f32) -> f32 {
-    if t <= 0.0 {
-        return from;
-    }
-    let x0 = from - target;
-    let w0 = stiffness.sqrt();
-    let zeta = damping / (2.0 * w0);
-    if zeta < 1.0 {
-        let wd = w0 * (1.0 - zeta * zeta).sqrt();
-        let decay = (-zeta * w0 * t).exp();
-        let b = (v0 + zeta * w0 * x0) / wd;
-        target + decay * (x0 * (wd * t).cos() + b * (wd * t).sin())
+    let y = if point.y - gap - h >= area.top {
+        point.y - gap - h
     } else {
-        let decay = (-w0 * t).exp();
-        target + decay * (x0 + (v0 + w0 * x0) * t)
+        point.y + gap
+    };
+    POINT {
+        x: x.clamp(area.left, (area.right - w).max(area.left)),
+        y: y.clamp(area.top, (area.bottom - h).max(area.top)),
     }
 }
 
-fn ease_out_quart(t: f32) -> f32 {
-    let inv = 1.0 - t.clamp(0.0, 1.0);
-    1.0 - inv * inv * inv * inv
+fn progress(ms: u128, start: u128, duration: f32) -> f32 {
+    let t = (ms.saturating_sub(start) as f32 / duration).min(1.);
+    t * t * (3. - 2. * t)
 }
 
-#[derive(Clone, Copy)]
-struct Pose {
-    dark: bool,
-    sx: f32,
-    sy: f32,
-    cos_a: f32,
-    sin_a: f32,
-    dy: f32,
-    stroke_p: f32,
-    alpha: f32,
+struct Motion {
+    body: Rect,
+    check: f32,
+    exit: f32,
+    alpha: u8,
 }
 
-fn compute_pose(ms: f32, dark: bool, arriving: bool, animate: bool) -> Pose {
-    if !animate {
-        return Pose {
-            dark,
-            sx: 1.0,
-            sy: 1.0,
-            cos_a: 1.0,
-            sin_a: 0.0,
-            dy: 0.0,
-            stroke_p: 1.0,
-            alpha: 1.0,
-        };
+fn motion(ms: u128) -> Motion {
+    // The leading edge moves first. The trailing edge catches up on exit.
+    let open = 1. - (1. - (ms as f32 / 165.).min(1.)).powi(3);
+    let exit = progress(ms, EXIT, 170.);
+    let left = 5. + 4. * open + 56. * exit;
+    let right = 21. + 56. * open + 4. * exit;
+    let height = 12. + 12. * open - 12. * exit;
+    Motion {
+        body: Rect::new(left, 22. - height / 2., right - left, height),
+        check: progress(ms, 95, 105.),
+        exit,
+        alpha: (255. * progress(ms, 0, 68.) * (1. - progress(ms, 678, 102.))).round() as u8,
     }
-    let t = ms / 1000.0;
-    let (base_scale, stretch, angle, mut dy, stroke_p, mut alpha) = if arriving {
-        (
-            spring_eval(t, 0.22, 1.0, 16.5, 460.0, 15.2),
-            spring_eval(t, 0.0, 0.0, 6.8, 390.0, 13.0),
-            spring_eval(t, -0.36, 0.0, 8.5, 350.0, 13.5),
-            spring_eval(t, 7.0, 0.0, -38.0, 380.0, 16.5),
-            ease_out_quart(ms / 115.0),
-            (ms / 45.0).clamp(0.0, 1.0),
-        )
+}
+
+fn confirmation(scale: f32, dark: bool, ms: u128, m: &Motion) -> Option<Snapshot> {
+    let (mist, lilac, edge, ink, check) = if dark {
+        (0x303a40, 0x383740, 0x51555f, 0xf0f1f3, 0xb4cecd)
     } else {
-        (
-            spring_eval(t, 0.84, 1.0, 11.0, 440.0, 15.0),
-            spring_eval(t, 0.0, 0.0, 4.8, 380.0, 13.5),
-            spring_eval(t, -0.14, 0.0, 4.5, 340.0, 14.0),
-            spring_eval(t, 1.8, 0.0, -16.0, 360.0, 16.0),
-            1.0,
-            1.0,
-        )
+        (0xe9f1f2, 0xf3eff6, 0xd5dce1, 0x434b54, 0x517478)
     };
+    crate::ui::draw(
+        (WIDTH * scale).round() as i32,
+        (HEIGHT * scale).round() as i32,
+        scale,
+        |frame| {
+            let b = m.body;
+            let border = 1. / scale;
+            frame.rounded(b, b.h / 2., Color::hex(edge));
+            let inside = Rect::new(
+                b.x + border,
+                b.y + border,
+                b.w - 2. * border,
+                b.h - 2. * border,
+            );
+            frame.fill_gradient(
+                inside,
+                inside.h / 2.,
+                GradientShape::Linear(100.),
+                &[
+                    ColorStop::new(Color::hex(mist), 0.),
+                    ColorStop::new(Color::hex(lilac), 1.),
+                ],
+                frame.bounds(),
+            );
 
-    let s_clamp = stretch.clamp(-0.35, 0.45);
-    let mut sx = (base_scale / (1.0 + s_clamp * 0.85)).max(0.05);
-    let mut sy = (base_scale * (1.0 + s_clamp)).max(0.05);
-
-    if ms > EXIT_START {
-        let u = ((ms - EXIT_START) / EXIT_MS).clamp(0.0, 1.0);
-        let exit_scale = if u < 0.32 {
-            let p = u / 0.32;
-            1.0 + 0.085 * (p * FRAC_PI_2).sin()
-        } else {
-            let p = (u - 0.32) / 0.68;
-            1.085 - 0.58 * p * p * p
-        };
-        sx *= exit_scale;
-        sy *= exit_scale;
-        dy -= 4.5 * u * u;
-        alpha *= 1.0 - u.powf(1.55);
-    }
-
-    Pose {
-        dark,
-        sx,
-        sy,
-        cos_a: angle.cos(),
-        sin_a: angle.sin(),
-        dy,
-        stroke_p,
-        alpha: alpha.clamp(0.0, 1.0),
-    }
+            let font = Font::ui(11.5);
+            let metrics = frame.metrics(font);
+            let baseline = 22. + (metrics.ascent - metrics.descent) / 2.;
+            // Move the word as one run; only opacity is staggered, preserving spacing.
+            let dx = -5. * (1. - progress(ms, 18, 130.)) + 5. * progress(ms, EXIT, 125.);
+            let mut x = (WIDTH - frame.measure(font, "已复制") - 12.) / 2.;
+            for (i, glyph) in ["已", "复", "制"].iter().enumerate() {
+                let enter = progress(ms, 18 + i as u128 * 23, 86.);
+                let leave = progress(ms, EXIT + i as u128 * 20, 67.);
+                let opacity = enter * (1. - leave);
+                if opacity > 0. {
+                    frame.text(
+                        font,
+                        (x + dx, baseline),
+                        glyph,
+                        Color::hex(ink).alpha(opacity),
+                        inside,
+                    );
+                }
+                x += frame.measure(font, glyph);
+            }
+            // Carry the check forward as the capsule slips away to the right.
+            if m.check > 0. {
+                x += 4.5 + 9. * m.exit;
+                let a = (m.check * 3.).min(1.);
+                let b = ((m.check * 3. - 1.) / 2.).max(0.);
+                let path = [
+                    Stroke::Line(x, 22., x + 2.5 * a, 22. + 2.5 * a),
+                    Stroke::Line(x + 2.5, 24.5, x + 2.5 + 5. * b, 24.5 - 5.5 * b),
+                ];
+                frame.stroke(
+                    &path[..if b > 0. { 2 } else { 1 }],
+                    1.45,
+                    Color::hex(check),
+                    inside,
+                );
+            }
+        },
+    )
 }
 
-unsafe extern "system" fn tick(hwnd: HWND, _: u32, _: usize, _: u32) {
-    let Some(frame) = FRAME.get() else {
-        return;
-    };
-    let elapsed = frame.start.elapsed().as_millis();
-    let mut cursor = POINT::default();
-    if elapsed >= LIFETIME || GetCursorPos(&mut cursor) == 0 {
-        hide(hwnd);
-        return;
+unsafe fn pointer_position() -> Option<(POINT, f32)> {
+    let mut anchor = POINT::default();
+    if GetCursorPos(&mut anchor) == 0 {
+        return None;
     }
-    let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    let monitor = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    if GetMonitorInfoW(monitor, &mut info) == 0 {
-        hide(hwnd);
-        return;
+    if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+        return None;
     }
     let mut dpi = 96;
     let mut dpi_y = 96;
     GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
     let scale = dpi.clamp(96, 768) as f32 / 96.;
-    let px = |v: f32| (v * scale).round() as i32;
-    let size = px(CANVAS);
-    let area = info.rcMonitor;
-    let position = POINT {
-        x: axis(cursor.x, area.left, area.right, px(4.), size),
-        y: axis(cursor.y, area.top, area.bottom, px(8.), size),
+    Some((origin(anchor, info.rcMonitor, scale), scale))
+}
+
+unsafe extern "system" fn tick(hwnd: HWND, _: u32, _: usize, _: u32) {
+    let Some(mut frame) = FRAME.take() else {
+        return;
     };
-    let pose = compute_pose(elapsed as f32, frame.dark, frame.arriving, frame.animate);
-    if !render(hwnd, position, size, pose) {
+    let ms = frame.start.elapsed().as_millis();
+    if ms >= LIFETIME {
         hide(hwnd);
+        return;
     }
-}
-
-// Distance to a round-ended segment clipped to the current pen position.
-fn stroke(x: f32, y: f32, dx: f32, dy: f32, amount: f32) -> f32 {
-    let t = ((x * dx + y * dy) / (dx * dx + dy * dy)).clamp(0., amount.clamp(0., 1.));
-    ((x - t * dx).powi(2) + (y - t * dy).powi(2)).sqrt()
-}
-
-fn check_sdf(x: f32, y: f32, progress: f32) -> f32 {
-    if progress <= 0.0 {
-        return 99.0;
-    }
-    // (-5.2, 0.4) -> (-1.5, 4.1) -> (5.6, -3.5)
-    let mut d = stroke(x + 5.2, y - 0.4, 3.7, 3.7, progress / 0.335);
-    if progress > 0.335 {
-        d = d.min(stroke(
-            x + 1.5,
-            y - 4.1,
-            7.1,
-            -7.6,
-            (progress - 0.335) / 0.665,
-        ));
-    }
-    d
-}
-
-fn composite_over(dst: [f32; 4], src: [f32; 4]) -> [f32; 4] {
-    let sa = src[3].clamp(0.0, 1.0);
-    let da = dst[3].clamp(0.0, 1.0);
-    let out_a = sa + da * (1.0 - sa);
-    if out_a <= 1e-5 {
-        return [0.0; 4];
-    }
-    let blend = |i: usize| (src[i] * sa + dst[i] * da * (1.0 - sa)) / out_a;
-    [blend(0), blend(1), blend(2), out_a]
-}
-
-fn pixel(x: f32, y: f32, scale: f32, p: Pose) -> u32 {
-    // Inverse transform from canvas space into checkmark local space
-    let ty = y - p.dy;
-    let rx = x * p.cos_a + ty * p.sin_a;
-    let ry = -x * p.sin_a + ty * p.cos_a;
-    let lx = rx / p.sx;
-    let ly = ry / p.sy;
-
-    let eff_scale = scale * p.sx.min(p.sy);
-    let smooth = |v: f32| (0.5 + v * eff_scale).clamp(0.0, 1.0);
-
-    let d = check_sdf(lx, ly, p.stroke_p);
-    if d > 5.0 {
-        return 0;
-    }
-
-    let (ink_a, ink_b, glow_rgb, glow_strength) = if p.dark {
-        (
-            [51., 218., 199.],
-            [93., 195., 255.],
-            [56., 190., 250.],
-            0.34,
-        )
-    } else {
-        (
-            [14., 178., 166.],
-            [37., 143., 245.],
-            [255., 255., 255.],
-            0.62,
-        )
+    let time = if frame.animate { ms } else { HOLD };
+    let pose = motion(time);
+    let settled = (HOLD..EXIT).contains(&time);
+    let image = if settled { frame.settled.take() } else { None }
+        .or_else(|| confirmation(frame.scale, frame.dark, time, &pose));
+    let Some(image) = image else {
+        hide(hwnd);
+        return;
     };
-
-    let mut out = [0.0; 4];
-
-    // Soft diffused aura (no border, no enclosed shape)
-    let glow_a = (-(d * d) / 4.2).exp() * glow_strength;
-    if glow_a > 0.004 {
-        out = [glow_rgb[0], glow_rgb[1], glow_rgb[2], glow_a];
+    if !render(hwnd, frame.at, &image, pose.alpha) {
+        hide(hwnd);
+        return;
     }
-
-    // Crisp open checkmark stroke with aqua-mint -> sky-blue gradient
-    let core_a = smooth(1.28 - d);
-    if core_a > 0.0 {
-        let g = ((lx + 5.2) / 10.8).clamp(0.0, 1.0);
-        let col = [
-            ink_a[0] + (ink_b[0] - ink_a[0]) * g,
-            ink_a[1] + (ink_b[1] - ink_a[1]) * g,
-            ink_a[2] + (ink_b[2] - ink_a[2]) * g,
-            core_a,
-        ];
-        out = composite_over(out, col);
-
-        // Subtle porcelain-white upper specular ridge
-        let d_hi = check_sdf(lx + 0.15, ly + 0.35, p.stroke_p);
-        let hi_a = smooth(0.45 - d_hi) * if p.dark { 0.45 } else { 0.34 };
-        if hi_a > 0.0 {
-            out = composite_over(out, [255., 255., 255., hi_a]);
-        }
+    if settled {
+        frame.settled = Some(image);
     }
-
-    let a = out[3].clamp(0.0, 1.0);
-    let premul = |c: f32| ((c * a + 0.5) as u32).min(255);
-    (((255.0 * a + 0.5) as u32).min(255) << 24)
-        | (premul(out[0]) << 16)
-        | (premul(out[1]) << 8)
-        | premul(out[2])
+    FRAME.set(Some(frame));
+    if IsWindowVisible(hwnd) == 0 {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
 }
 
-unsafe fn render(hwnd: HWND, at: POINT, size: i32, pose: Pose) -> bool {
+unsafe fn render(hwnd: HWND, at: POINT, image: &Snapshot, alpha: u8) -> bool {
+    let (width, height) = (image.width as i32, image.height as i32);
     let dc = CreateCompatibleDC(null_mut());
     if dc.is_null() {
         return false;
     }
     let mut bits = null_mut();
-    let mut bitmap = BITMAPINFO::default();
-    bitmap.bmiHeader = BITMAPINFOHEADER {
-        biSize: size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: size,
-        biHeight: -size,
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB,
+    let bitmap = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let dib = CreateDIBSection(dc, &bitmap, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
@@ -387,27 +314,26 @@ unsafe fn render(hwnd: HWND, at: POINT, size: i32, pose: Pose) -> bool {
         return false;
     }
     let previous = SelectObject(dc, dib);
-    let scale = size as f32 / CANVAS;
-    let half = CANVAS / 2.0;
-    for y in 0..size {
-        for x in 0..size {
-            let pos = |v: i32| (v as f32 + 0.5) / scale - half;
-            bits.cast::<u32>()
-                .add((y * size + x) as usize)
-                .write(pixel(pos(x), pos(y), scale, pose));
-        }
-    }
+    // CPUI and UpdateLayeredWindow both use premultiplied BGRA.
+    std::ptr::copy_nonoverlapping(
+        image.pixels.as_ptr(),
+        bits.cast::<u32>(),
+        image.pixels.len(),
+    );
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
         BlendFlags: 0,
-        SourceConstantAlpha: (pose.alpha * 255.) as u8,
+        SourceConstantAlpha: alpha,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
     let ok = UpdateLayeredWindow(
         hwnd,
         null_mut(),
         &at,
-        &SIZE { cx: size, cy: size },
+        &SIZE {
+            cx: width,
+            cy: height,
+        },
         dc,
         &POINT::default(),
         0,
@@ -425,21 +351,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spring_overshoots_and_settles_for_juicy_feel() {
-        let peak = (1..200)
-            .map(|ms| spring_eval(ms as f32 / 1000.0, 0.22, 1.0, 16.5, 460.0, 15.2))
-            .fold(0.0f32, f32::max);
-        assert!(peak > 1.20, "expected noticeable spring overshoot, got {peak}");
-        let settled = spring_eval(0.55, 0.22, 1.0, 16.5, 460.0, 15.2);
-        assert!((settled - 1.0).abs() < 0.05);
+    fn places_near_pointer_and_flips_at_monitor_edges() {
+        let area = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        };
+        for scale in [1., 1.25, 2.] {
+            for (x, y) in [(-500, 400), (-1, 0), (-1920, 1079), (-1, 1079), (-1920, 0)] {
+                let at = origin(POINT { x, y }, area, scale);
+                assert!(at.x >= area.left && at.x + (WIDTH * scale).round() as i32 <= area.right);
+                assert!(at.y >= area.top && at.y + (HEIGHT * scale).round() as i32 <= area.bottom);
+                assert_eq!(at.x > x, x != -1);
+                assert_eq!(at.y > y, y == 0);
+            }
+        }
     }
 
     #[test]
-    fn open_checkmark_has_transparent_corners_and_opaque_core() {
-        for dark in [true, false] {
-            let pose = compute_pose(300.0, dark, true, false);
-            assert_eq!(pixel(15.0, 15.0, 1., pose), 0);
-            assert!(pixel(-1.5, 4.1, 1., pose) >> 24 > 240);
+    fn capsule_moves_right_and_pauses_for_reading() {
+        assert_eq!(motion(0).alpha, 0);
+        assert_eq!(motion(95).check, 0.);
+        assert_eq!(motion(HOLD).check, 1.);
+        assert_eq!(motion(HOLD).body, Rect::new(9., 10., 68., 24.));
+        assert_eq!(motion(HOLD).alpha, 255);
+        assert_eq!(motion(HOLD).body, motion(EXIT).body);
+        let mut last = motion(0).body;
+        for ms in 1..=LIFETIME {
+            let b = motion(ms).body;
+            assert!(b.x >= last.x && b.x + b.w >= last.x + last.w - 0.001);
+            assert!((b.y + b.h / 2. - 22.).abs() < 0.001);
+            last = b;
+        }
+        assert_eq!(motion(LIFETIME).alpha, 0);
+    }
+
+    #[test]
+    fn animation_fits_canvas_at_multiple_scales() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            for dark in [false, true] {
+                for ms in (0..LIFETIME).step_by(20) {
+                    let pose = motion(ms);
+                    let image = confirmation(scale, dark, ms, &pose).unwrap();
+                    let width = image.width as usize;
+                    assert!(image
+                        .pixels
+                        .chunks(width)
+                        .all(|row| row[0] == 0 && row[width - 1] == 0));
+                    assert!(image.pixels[..width].iter().all(|&p| p == 0));
+                    assert!(image.pixels[image.pixels.len() - width..]
+                        .iter()
+                        .all(|&p| p == 0));
+                    assert!(image.pixels.iter().any(|&p| p != 0));
+                }
+            }
         }
     }
 }

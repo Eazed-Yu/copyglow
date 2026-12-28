@@ -16,6 +16,7 @@
           </Component>
           <Component Id="Documentation" Guid="*" Win64="yes">
             <File Id="License" Source="$(var.Source)\LICENSE" KeyPath="yes"/>
+            <File Id="CpuiNotice" Source="$(var.Source)\CPUI-NOTICE.txt"/>
           </Component>
         </Directory>
       </Directory>

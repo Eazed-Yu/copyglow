@@ -1,78 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 220" width="760" height="220">
-  <title>CopyGlow · 无边框二阶弹簧物理动效示意</title>
-  <defs>
-    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
-      <circle fill="#94a3b8" opacity=".22" cx="9" cy="9" r=".8"/>
-    </pattern>
-    <linearGradient id="inkLight" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#0eb2a6"/>
-      <stop offset="100%" stop-color="#258ff5"/>
-    </linearGradient>
-    <linearGradient id="inkDark" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#33dac7"/>
-      <stop offset="100%" stop-color="#5dc3ff"/>
-    </linearGradient>
-    <path id="pointer" d="M0 0L.2 15 4.1 11.3 7.1 17.8 9.6 16.5 6.5 10.4 12.1 10Z" stroke-width="1.1" stroke-linejoin="round"/>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 144" width="760" height="144">
+  <title>CopyGlow · 浅色和深色胶囊提示，放大两倍</title>
   <style>
-    .light { --cursor:#0f172a; --inverse:#ffffff }
-    .dark  { --cursor:#f3f4f6; --inverse:#0e0f12 }
-    .move  { animation:move 2.8s cubic-bezier(.25,.1,.25,1) infinite }
-    .jelly { animation:jelly 2.8s linear infinite; transform-origin:0 0 }
-    .tick  { stroke-dasharray:17; animation:write 2.8s cubic-bezier(.16,1,.3,1) infinite }
-    @keyframes move {
-      0%,16%,100% { transform:translate(-18px,6px) }
-      44%,66% { transform:translate(22px,-5px) }
-    }
-    @keyframes jelly {
-      0%,15.99%,45%,100% { opacity:0; transform:translate(0,7px) rotate(-20deg) scale(.24,.24) }
-      19%  { opacity:1; transform:translate(0,-2.4px) rotate(7deg) scale(1.18,1.34) }
-      23%  { opacity:1; transform:translate(0,.6px) rotate(-3deg) scale(1.06,.88) }
-      27%  { opacity:1; transform:translate(0,-.2px) rotate(1deg) scale(.98,1.03) }
-      31%,38% { opacity:1; transform:translate(0,0) rotate(0deg) scale(1,1) }
-      40.5% { opacity:.95; transform:translate(0,-1px) rotate(0deg) scale(1.08,1.08) }
-      44.5% { opacity:0; transform:translate(0,-4.5px) rotate(0deg) scale(.5,.5) }
-    }
-    @keyframes write {
-      0%,16% { stroke-dashoffset:17 }
-      21%,100% { stroke-dashoffset:0 }
-    }
-    @media (prefers-reduced-motion:reduce) { .move,.jelly,.tick { animation:none } }
+    .feedback { font: 23px system-ui,sans-serif }
   </style>
-  <rect width="374" height="220" rx="14" fill="#f6f8fb" stroke="#e3e8ef"/>
-  <rect x="386" width="374" height="220" rx="14" fill="#0e0f12" stroke="#24262e"/>
-  <rect width="760" height="220" fill="url(#dots)"/>
-
-  <g class="light" transform="translate(168 82) scale(2)">
-    <g class="move">
-      <use href="#pointer" fill="var(--cursor)" stroke="var(--inverse)"/>
-      <g transform="translate(21 24)">
-        <g class="jelly">
-          <path class="tick" fill="none" d="M-5.2 .4 -1.5 4.1 5.6 -3.5" stroke="#ffffff" stroke-opacity=".65" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <path class="tick" fill="none" d="M-5.2 .4 -1.5 4.1 5.6 -3.5" stroke="url(#inkLight)" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"/>
-        </g>
-      </g>
+  <defs>
+    <linearGradient id="light"><stop stop-color="#e9f1f2"/><stop offset="1" stop-color="#f3eff6"/></linearGradient>
+    <linearGradient id="dark"><stop stop-color="#303a40"/><stop offset="1" stop-color="#383740"/></linearGradient>
+    <path id="pointer" d="M0 0V30L8 23L14 36L19 33L13 21L25 20Z" stroke-width="2" stroke-linejoin="round"/>
+    <g id="message" class="feedback">
+      <rect x="-67.5" y="-23.5" width="135" height="47" rx="23.5"/>
+      <text x="-46" y="8" fill="currentColor" stroke="none">已复制</text>
+      <path d="M31 0l5 5 10 -11" stroke="currentColor" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
     </g>
-  </g>
-
-  <g class="dark" transform="translate(554 82) scale(2)">
-    <g class="move">
-      <use href="#pointer" fill="var(--cursor)" stroke="var(--inverse)"/>
-      <g transform="translate(21 24)">
-        <g class="jelly">
-          <path class="tick" fill="none" d="M-5.2 .4 -1.5 4.1 5.6 -3.5" stroke="#38befa" stroke-opacity=".28" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round"/>
-          <path class="tick" fill="none" d="M-5.2 .4 -1.5 4.1 5.6 -3.5" stroke="url(#inkDark)" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"/>
-        </g>
-      </g>
-    </g>
-  </g>
-
-  <g font-family="system-ui,-apple-system,sans-serif" font-size="10.5" font-weight="600" letter-spacing="1.2">
-    <text x="20" y="28" fill="#64748b">AERO WHITE · LIGHT</text>
-    <text x="406" y="28" fill="#8a8f98">OBSIDIAN · DARK</text>
-  </g>
-  <g font-family="system-ui,-apple-system,sans-serif" font-size="10.5" fill="#94a3b8">
-    <text x="20" y="200">Open Form · Second-Order Spring Physics</text>
-    <text x="406" y="200" fill="#5c616b">Open Form · Second-Order Spring Physics</text>
-  </g>
+  </defs>
+  <rect width="374" height="144" rx="12" fill="#eceef1"/>
+  <rect x="386" width="374" height="144" rx="12" fill="#15161a"/>
+  <use href="#pointer" x="107" y="91" fill="#222" stroke="#fff"/>
+  <use href="#pointer" x="493" y="91" fill="#eee" stroke="#000"/>
+  <use href="#message" x="199" y="44" color="#434b54" fill="url(#light)" stroke="#d5dce1"/>
+  <use href="#message" x="585" y="44" color="#f0f1f3" fill="url(#dark)" stroke="#51555f"/>
 </svg>
